@@ -1,0 +1,10 @@
+# Schutz vor echten Kundendaten: Excel-Dateien grundsätzlich NICHT einchecken ...
+*.xlsx
+*.xlsm
+*.xls
+~$*
+# ... ausser den frei erfundenen Testdaten
+!Testdaten/**/*.xlsx
+
+.DS_Store
+Thumbs.db

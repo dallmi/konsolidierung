@@ -1,0 +1,1674 @@
+Attribute VB_Name = "modKonsolidierung"
+Option Explicit
+
+'==============================================================================
+'  Kundenberater-Dateien: Prüfen, Konsolidieren, nach Junior Talent aufteilen
+'  Version 1.0
+'
+'  Einrichtung (einmalig):
+'    1. Neue, leere Excel-Arbeitsmappe öffnen
+'    2. Alt+F11 -> Datei -> Datei importieren -> diese .bas-Datei wählen
+'    3. Makro "Tool_Einrichten" ausführen (Cursor hinein, F5)
+'    4. Mappe als "Excel-Arbeitsmappe mit Makros (*.xlsm)" speichern
+'
+'  Öffentliche Makros (Buttons auf dem Blatt "Steuerung"):
+'    Schema_Aus_Datei       - Spaltennamen aus der Vorlage ins Blatt "Schema"
+'    Vorlage_Schuetzen      - Blattschutz für die Vorlage (Kopfzeile/Layout fix)
+'    Ordner_Pruefen         - Schritt 1: Inventar + Schema-Prüfung aller Dateien
+'    Ordner_Konsolidieren   - Schritt 2: alle Dateien in eine Datei zusammenführen
+'    Nach_Junior_Aufteilen  - Schritt 3: pro Junior Talent eine eigene Datei
+'
+'  Alle Daten bleiben lokal in Excel - es wird nichts ins Internet gesendet.
+'==============================================================================
+
+Private Const SH_CTRL As String = "Steuerung"
+Private Const SH_SCHEMA As String = "Schema"
+Private Const SH_INV As String = "Inventar"
+Private Const SH_PROF As String = "Spaltenprofil"
+Private Const COL_QUELLE As String = "Quelldatei"
+Private Const NICHT_ZUGETEILT As String = "_NICHT_ZUGETEILT"
+Private Const DEFAULT_PREFIX As String = "_KONSOLIDIERT_"
+
+Private mCalc As Long
+Private mAutoSec As Long
+
+'==============================================================================
+'  EINRICHTUNG
+'==============================================================================
+
+Public Sub Tool_Einrichten()
+    Dim ws As Worksheet, wsS As Worksheet, wsX As Worksheet
+    Dim i As Long, topPos As Double
+
+    Set ws = EnsureSheet(SH_CTRL)
+    If Application.WorksheetFunction.CountA(ws.Cells) > 0 Then
+        If MsgBox("Das Blatt 'Steuerung' ist bereits eingerichtet." & vbLf & _
+                  "Neu aufbauen? Die Einstellungen werden auf Standardwerte zurückgesetzt." & vbLf & _
+                  "(Schema, Inventar und Spaltenprofil bleiben erhalten.)", _
+                  vbYesNo + vbQuestion) = vbNo Then Exit Sub
+    End If
+
+    '--- Hilfsblätter
+    Set wsS = EnsureSheet(SH_SCHEMA)
+    EnsureSheet SH_INV
+    EnsureSheet SH_PROF
+
+    '--- Schema-Blatt
+    wsS.Range("A1:D1").Value = Array("Nr", "Spaltenname", "Datentyp", "Pflichtfeld")
+    wsS.Range("A1:D1").Font.Bold = True
+    wsS.Range("A1:D1").Interior.Color = RGB(221, 235, 247)
+    wsS.Columns("B").NumberFormat = "@"
+    wsS.Columns("A").ColumnWidth = 6
+    wsS.Columns("B").ColumnWidth = 40
+    wsS.Columns("C").ColumnWidth = 14
+    wsS.Columns("D").ColumnWidth = 12
+    wsS.Range("H1").Value = "Liste Datentypen"
+    wsS.Range("H2:H5").Value = Application.WorksheetFunction.Transpose(Array("Beliebig", "Text", "Zahl", "Datum"))
+    wsS.Range("I1").Value = "Liste Ja/Nein"
+    wsS.Range("I2:I3").Value = Application.WorksheetFunction.Transpose(Array("Ja", "Nein"))
+    wsS.Range("H1:I5").Font.Color = RGB(128, 128, 128)
+    wsS.Columns("H:I").ColumnWidth = 16
+    With wsS.Range("C2:C500").Validation
+        .Delete
+        .Add Type:=xlValidateList, AlertStyle:=xlValidAlertStop, Formula1:="=$H$2:$H$5"
+    End With
+    With wsS.Range("D2:D500").Validation
+        .Delete
+        .Add Type:=xlValidateList, AlertStyle:=xlValidAlertStop, Formula1:="=$I$2:$I$3"
+    End With
+    wsS.Range("F1").Value = "Datentyp: Beliebig/Text = alles erlaubt, Zahl = nur Zahlen, Datum = nur Datumswerte. " & _
+                            "Fehlerwerte (#NV, #WERT! ...) werden immer gemeldet."
+    wsS.Range("F1").Font.Italic = True
+
+    '--- Steuerung
+    ws.Cells.Clear
+    Do While ws.Shapes.Count > 0
+        ws.Shapes(1).Delete
+    Loop
+    ws.Columns("A").ColumnWidth = 36
+    ws.Columns("B").ColumnWidth = 48
+    ws.Columns("C").ColumnWidth = 62
+    ws.Columns("D").ColumnWidth = 3
+    ws.Columns("A").NumberFormat = "@"
+    ws.Columns("C").NumberFormat = "@"
+    ws.Range("B4,B7:B10,B12,B14,B16:B18").NumberFormat = "@"
+    ws.Range("B15").NumberFormat = "dd.mm.yyyy hh:mm:ss"
+
+    ws.Range("A1").Value = "Kundenberater-Dateien: Prüfen, Konsolidieren, Aufteilen"
+    ws.Range("A1").Font.Size = 14
+    ws.Range("A1").Font.Bold = True
+
+    ws.Range("A3").Value = "Einstellungen"
+    ws.Range("A3").Font.Bold = True
+    SetRow ws, 4, "Blattname in den Dateien", "", "Leer = jeweils das erste Tabellenblatt der Datei"
+    SetRow ws, 5, "Kopfzeile (Zeilennummer)", 1, "Zeile mit den Spaltenüberschriften"
+    SetRow ws, 6, "Freigegebene Datenzeilen (Vorlage)", 20000, "So viele Zeilen unter der Kopfzeile bleiben beim Blattschutz bearbeitbar"
+    SetRow ws, 7, "Passwort Blattschutz", "", "Für Vorlage und (optional) die Junior-Dateien. Achtung: steht hier im Klartext"
+    SetRow ws, 8, "Gesperrte Spalten in der Vorlage", "", "Spaltennamen mit ; getrennt, die Kundenberater NICHT ausfüllen dürfen (z.B. Zuteilung Junior Talent)"
+    SetRow ws, 9, "Spalte für die Zuteilung", "Zuteilung Junior Talent", "Nach dieser Spalte wird in Schritt 3 aufgeteilt"
+    SetRow ws, 10, "Präfix konsolidierte Datei", DEFAULT_PREFIX, "Beginnt mit _, damit die Datei im Explorer oben steht. Dateien mit diesem Präfix werden nie mitkonsolidiert"
+    SetRow ws, 11, "Junior-Dateien schützen (Ja/Nein)", "Nein", "Schritt 3: Kopfzeile der erzeugten Dateien sperren (gleiches Passwort)"
+    SetRow ws, 12, "Rangfolge Vertraulichkeit (niedrig bis hoch)", "Public;Internal;Confidential;Strictly Confidential", _
+           "Neue Dateien bekommen automatisch das höchste Label der Quelldateien. Namen mit ; getrennt (Teil des Label-Namens genügt)"
+    With ws.Range("B4:B12")
+        .Interior.Color = RGB(255, 242, 204)
+        .Borders.LineStyle = xlContinuous
+        .Borders.Color = RGB(191, 191, 191)
+        .HorizontalAlignment = xlLeft
+    End With
+    With ws.Range("B11").Validation
+        .Delete
+        .Add Type:=xlValidateList, AlertStyle:=xlValidAlertStop, Formula1:="='" & SH_SCHEMA & "'!$I$2:$I$3"
+    End With
+
+    ws.Range("A13").Value = "Status (wird von den Makros geschrieben - nicht ändern)"
+    ws.Range("A13").Font.Bold = True
+    SetRow ws, 14, "Zuletzt geprüfter Ordner", "", ""
+    SetRow ws, 15, "Prüfzeitpunkt", "", ""
+    SetRow ws, 16, "Prüfergebnis", "", "OK / WARNUNG / FEHLER"
+    SetRow ws, 17, "Schema bei Prüfung", "", "Interne Kontrolle, ob das Schema seit der Prüfung geändert wurde"
+    SetRow ws, 18, "Letzte konsolidierte Datei", "", ""
+    ws.Range("B14:B18").Interior.Color = RGB(242, 242, 242)
+    ws.Range("B14:B18").HorizontalAlignment = xlLeft
+
+    ws.Range("A20").Value = "So geht's"
+    ws.Range("A20").Font.Bold = True
+    ws.Range("A21").Value = "Einmalig: 'Schema aus Vorlage einlesen', dann im Blatt 'Schema' Datentypen und Pflichtfelder prüfen."
+    ws.Range("A22").Value = "Einmalig: Passwort eintragen, 'Vorlage schützen', dann die Vorlage an die Kundenberater verteilen."
+    ws.Range("A23").Value = "Schritt 1: 'Ordner prüfen' - Ergebnis pro Datei im Blatt 'Inventar', pro Spalte im Blatt 'Spaltenprofil'."
+    ws.Range("A24").Value = "Schritt 2: 'Ordner konsolidieren' - erzeugt " & DEFAULT_PREFIX & "....xlsx im geprüften Ordner."
+    ws.Range("A25").Value = "Danach in der konsolidierten Datei die Zuteilungsspalte ausfüllen und speichern."
+    ws.Range("A26").Value = "Schritt 3: 'Nach Junior Talent aufteilen' - eine Datei pro Junior Talent in einem neuen Unterordner."
+    ws.Range("B12,C4:C18").WrapText = True
+    ws.Range("A4:C18").VerticalAlignment = xlTop
+
+    '--- Namen für Einstellungen / Status
+    AddName "cfgBlatt", "$B$4"
+    AddName "cfgKopfzeile", "$B$5"
+    AddName "cfgZeilen", "$B$6"
+    AddName "cfgPasswort", "$B$7"
+    AddName "cfgGesperrt", "$B$8"
+    AddName "cfgZuteilung", "$B$9"
+    AddName "cfgPraefix", "$B$10"
+    AddName "cfgSchutzAusgabe", "$B$11"
+    AddName "cfgLabelRang", "$B$12"
+    AddName "stOrdner", "$B$14"
+    AddName "stZeit", "$B$15"
+    AddName "stErgebnis", "$B$16"
+    AddName "stSchema", "$B$17"
+    AddName "stKonsDatei", "$B$18"
+
+    '--- Buttons
+    topPos = ws.Range("A3").Top
+    AddButton ws, topPos, "Schema aus Vorlage einlesen", "Schema_Aus_Datei"
+    AddButton ws, topPos + 38, "Vorlage schützen (Blattschutz)", "Vorlage_Schuetzen"
+    AddButton ws, topPos + 96, "Schritt 1:  Ordner prüfen", "Ordner_Pruefen"
+    AddButton ws, topPos + 134, "Schritt 2:  Ordner konsolidieren", "Ordner_Konsolidieren"
+    AddButton ws, topPos + 172, "Schritt 3:  Nach Junior Talent aufteilen", "Nach_Junior_Aufteilen"
+
+    '--- leere Standardblätter (z.B. "Tabelle1") entfernen, Steuerung nach vorne
+    Application.DisplayAlerts = False
+    For i = ThisWorkbook.Worksheets.Count To 1 Step -1
+        Set wsX = ThisWorkbook.Worksheets(i)
+        Select Case wsX.Name
+            Case SH_CTRL, SH_SCHEMA, SH_INV, SH_PROF
+            Case Else
+                If Application.WorksheetFunction.CountA(wsX.Cells) = 0 And wsX.Shapes.Count = 0 Then wsX.Delete
+        End Select
+    Next i
+    Application.DisplayAlerts = True
+    If ws.Index <> 1 Then ws.Move Before:=ThisWorkbook.Worksheets(1)
+    ws.Activate
+
+    MsgBox "Tool eingerichtet." & vbLf & vbLf & _
+           "Bitte jetzt die Mappe als 'Excel-Arbeitsmappe mit Makros (*.xlsm)' speichern." & vbLf & _
+           "Danach: 'Schema aus Vorlage einlesen'.", vbInformation
+End Sub
+
+'==============================================================================
+'  SCHEMA
+'==============================================================================
+
+Public Sub Schema_Aus_Datei()
+    Dim path As String
+    If Not IsSetup() Then Exit Sub
+    path = PickFile("Vorlage (oder eine korrekte Beispieldatei) wählen", CStr(Cfg("stOrdner")))
+    If Len(path) = 0 Then Exit Sub
+    If SchemaFromFile(path, True) Then
+        ThisWorkbook.Worksheets(SH_SCHEMA).Activate
+        MsgBox "Schema übernommen." & vbLf & vbLf & _
+               "Bitte im Blatt 'Schema' die Spalten 'Datentyp' und 'Pflichtfeld' prüfen und anpassen.", vbInformation
+    End If
+End Sub
+
+Private Function SchemaFromFile(ByVal path As String, ByVal askOverwrite As Boolean) As Boolean
+    Dim wb As Workbook, ws As Worksheet, wsS As Worksheet, wasOpen As Boolean
+    Dim hr As Long, lastCol As Long, c As Long, nf As String, typ As String, msg As String
+
+    Set wsS = ThisWorkbook.Worksheets(SH_SCHEMA)
+    If askOverwrite And wsS.Cells(wsS.Rows.Count, 2).End(xlUp).Row > 1 Then
+        If MsgBox("Im Blatt 'Schema' sind schon Spalten hinterlegt. Überschreiben?", _
+                  vbYesNo + vbQuestion) = vbNo Then Exit Function
+    End If
+
+    AppFast
+    On Error GoTo Fehler
+    Set wb = OpenSource(path, wasOpen)
+    Set ws = GetDataSheet(wb)
+    If ws Is Nothing Then Err.Raise vbObjectError + 1, , "Tabellenblatt '" & CStr(Cfg("cfgBlatt")) & "' nicht gefunden."
+    hr = HeaderRow()
+    lastCol = LastHeaderCol(ws, hr)
+    If lastCol = 0 Then Err.Raise vbObjectError + 2, , "In Zeile " & hr & " stehen keine Spaltenüberschriften."
+
+    wsS.Range("A2:D" & wsS.Rows.Count).ClearContents
+    For c = 1 To lastCol
+        nf = LCase$(CStr(ws.Cells(hr + 1, c).NumberFormat))
+        If InStr(nf, "yy") > 0 Or InStr(nf, "dd") > 0 Or InStr(nf, "mmm") > 0 Then
+            typ = "Datum"
+        Else
+            typ = "Beliebig"
+        End If
+        wsS.Cells(c + 1, 1).Value = c
+        wsS.Cells(c + 1, 2).Value = NormHeader(ws.Cells(hr, c).Value)
+        wsS.Cells(c + 1, 3).Value = typ
+        wsS.Cells(c + 1, 4).Value = "Nein"
+    Next c
+
+    CloseSource wb, wasOpen
+    AppRestore
+    SchemaFromFile = True
+    Exit Function
+
+Fehler:
+    msg = Err.Description
+    CloseSource wb, wasOpen
+    AppRestore
+    MsgBox "Schema konnte nicht gelesen werden:" & vbLf & msg, vbCritical
+End Function
+
+Private Function LoadSchema(ByRef sNames() As String, ByRef sTypes() As String, ByRef sReq() As Boolean) As Long
+    Dim ws As Worksheet, r As Long, n As Long, lastR As Long
+    Set ws = ThisWorkbook.Worksheets(SH_SCHEMA)
+    lastR = ws.Cells(ws.Rows.Count, 2).End(xlUp).Row
+    If lastR < 2 Then Exit Function
+    ReDim sNames(1 To lastR - 1)
+    ReDim sTypes(1 To lastR - 1)
+    ReDim sReq(1 To lastR - 1)
+    For r = 2 To lastR
+        n = n + 1
+        sNames(n) = NormHeader(ws.Cells(r, 2).Value)
+        sTypes(n) = LCase$(Trim$(CStr(ws.Cells(r, 3).Value)))
+        If Len(sTypes(n)) = 0 Then sTypes(n) = "beliebig"
+        sReq(n) = (LCase$(Trim$(CStr(ws.Cells(r, 4).Value))) = "ja")
+    Next r
+    LoadSchema = n
+End Function
+
+Private Function SchemaSignature(sNames() As String, sTypes() As String, sReq() As Boolean, ByVal n As Long) As String
+    Dim c As Long, s As String
+    For c = 1 To n
+        s = s & sNames(c) & "~" & sTypes(c) & "~" & IIf(sReq(c), "J", "N") & "|"
+    Next c
+    SchemaSignature = s
+End Function
+
+'==============================================================================
+'  VORLAGE SCHÜTZEN
+'==============================================================================
+
+Public Sub Vorlage_Schuetzen()
+    Dim path As String, wb As Workbook, ws As Worksheet, wasOpen As Boolean
+    Dim pw As String, hr As Long, lastCol As Long, nRows As Long, c As Long, msg As String
+    Dim sNames() As String, sTypes() As String, sReq() As Boolean, nCols As Long
+    Dim nm As Variant, nVal As Long, report As String, nLocked As Long
+
+    If Not IsSetup() Then Exit Sub
+    pw = CStr(Cfg("cfgPasswort"))
+    If Len(pw) = 0 Then
+        If MsgBox("Im Blatt 'Steuerung' ist kein Passwort hinterlegt." & vbLf & _
+                  "Ohne Passwort kann jeder den Blattschutz mit einem Klick aufheben." & vbLf & vbLf & _
+                  "Trotzdem ohne Passwort schützen?", vbYesNo + vbExclamation) = vbNo Then Exit Sub
+    End If
+    path = PickFile("Vorlage wählen, die geschützt werden soll (die Datei wird verändert und gespeichert!)", _
+                    CStr(Cfg("stOrdner")))
+    If Len(path) = 0 Then Exit Sub
+    nRows = NzLong(Cfg("cfgZeilen"), 20000)
+    If nRows < 1 Then nRows = 20000
+
+    AppFast
+    On Error GoTo Fehler
+    Set wb = FindOpenWorkbook(path)
+    wasOpen = Not (wb Is Nothing)
+    If wb Is Nothing Then
+        Set wb = Workbooks.Open(Filename:=path, UpdateLinks:=0, ReadOnly:=False, AddToMru:=False)
+    End If
+    If wb.ReadOnly Then Err.Raise vbObjectError + 30, , "Die Datei ist schreibgeschützt oder gerade von jemand anderem geöffnet."
+    Set ws = GetDataSheet(wb)
+    If ws Is Nothing Then Err.Raise vbObjectError + 31, , "Tabellenblatt '" & CStr(Cfg("cfgBlatt")) & "' nicht gefunden."
+
+    'vorhandenen Schutz aufheben (gleiches Passwort)
+    If wb.ProtectStructure Then wb.Unprotect Password:=pw
+    If ws.ProtectContents Then ws.Unprotect Password:=pw
+
+    hr = HeaderRow()
+    lastCol = LastHeaderCol(ws, hr)
+    If lastCol = 0 Then Err.Raise vbObjectError + 32, , "In Zeile " & hr & " stehen keine Spaltenüberschriften."
+    If hr + nRows > ws.Rows.Count Then nRows = ws.Rows.Count - hr
+
+    '1) alles sperren, Datenbereich freigeben
+    ws.Cells.Locked = True
+    ws.Range(ws.Cells(hr + 1, 1), ws.Cells(hr + nRows, lastCol)).Locked = False
+
+    '2) Spalten, die Berater nicht ausfüllen sollen, wieder sperren
+    For Each nm In Split(CStr(Cfg("cfgGesperrt")), ";")
+        If Len(CleanText(CStr(nm))) > 0 Then
+            c = FindHeaderCol(ws, hr, lastCol, CStr(nm))
+            If c = 0 Then
+                report = report & vbLf & "Spalte zum Sperren nicht gefunden: " & CleanText(CStr(nm))
+            Else
+                ws.Range(ws.Cells(hr + 1, c), ws.Cells(hr + nRows, c)).Locked = True
+                nLocked = nLocked + 1
+            End If
+        End If
+    Next nm
+
+    '3) Datenüberprüfung für Datum-/Zahl-Spalten laut Schema (nur wo noch keine existiert)
+    nCols = LoadSchema(sNames, sTypes, sReq)
+    For c = 1 To MinL(nCols, lastCol)
+        If StrComp(NormHeader(ws.Cells(hr, c).Value), sNames(c), vbTextCompare) = 0 Then
+            If sTypes(c) = "datum" Or sTypes(c) = "zahl" Then
+                If Not HasValidation(ws.Cells(hr + 1, c)) Then
+                    AddTypeValidation ws.Range(ws.Cells(hr + 1, c), ws.Cells(hr + nRows, c)), sTypes(c)
+                    nVal = nVal + 1
+                End If
+            End If
+        End If
+    Next c
+
+    '4) Blatt und Mappenstruktur schützen
+    ws.Protect Password:=pw, DrawingObjects:=True, Contents:=True, Scenarios:=True, _
+               AllowFormattingCells:=False, AllowFormattingColumns:=True, AllowFormattingRows:=True, _
+               AllowInsertingColumns:=False, AllowInsertingRows:=False, AllowInsertingHyperlinks:=False, _
+               AllowDeletingColumns:=False, AllowDeletingRows:=False, _
+               AllowSorting:=True, AllowFiltering:=True, AllowUsingPivotTables:=False
+    wb.Protect Password:=pw, Structure:=True
+    wb.Save
+    If Not wasOpen Then wb.Close SaveChanges:=False
+    AppRestore
+
+    MsgBox "Vorlage geschützt und gespeichert:" & vbLf & path & vbLf & vbLf & _
+           "- Kopfzeile und alles außerhalb von " & ColLetter(1) & (hr + 1) & ":" & ColLetter(lastCol) & (hr + nRows) & " gesperrt" & vbLf & _
+           "- Spalten einfügen/löschen, Zeilen einfügen/löschen, Blätter ändern: nicht möglich" & vbLf & _
+           "- Zusätzlich gesperrte Spalten: " & nLocked & vbLf & _
+           "- Neue Datenüberprüfungen (Datum/Zahl): " & nVal & report, vbInformation
+    Exit Sub
+
+Fehler:
+    msg = Err.Description
+    If Not wasOpen Then CloseSource wb, False
+    AppRestore
+    MsgBox "Vorlage konnte nicht geschützt werden:" & vbLf & msg & vbLf & vbLf & _
+           "(Falls die Datei schon geschützt war: stimmt das Passwort im Blatt 'Steuerung'?)", vbCritical
+End Sub
+
+Private Function HasValidation(ByVal cell As Range) As Boolean
+    Dim t As Long
+    On Error Resume Next
+    t = cell.Validation.Type
+    HasValidation = (Err.Number = 0)
+    Err.Clear
+End Function
+
+Private Sub AddTypeValidation(ByVal rng As Range, ByVal typ As String)
+    rng.Validation.Delete
+    If typ = "datum" Then
+        rng.Validation.Add Type:=xlValidateDate, AlertStyle:=xlValidAlertStop, _
+                           Operator:=xlGreaterEqual, Formula1:="1"
+        rng.Validation.ErrorMessage = "Bitte ein gültiges Datum eingeben (z.B. 31.12.2026)."
+    Else
+        rng.Validation.Add Type:=xlValidateDecimal, AlertStyle:=xlValidAlertStop, _
+                           Operator:=xlBetween, Formula1:="-1000000000000", Formula2:="1000000000000"
+        rng.Validation.ErrorMessage = "Bitte eine Zahl eingeben."
+    End If
+    rng.Validation.ErrorTitle = "Ungültige Eingabe"
+    rng.Validation.IgnoreBlank = True
+End Sub
+
+'==============================================================================
+'  SCHRITT 1: ORDNER PRÜFEN / INVENTARISIEREN
+'==============================================================================
+
+Public Sub Ordner_Pruefen()
+    Dim folder As String
+    If Not IsSetup() Then Exit Sub
+    folder = PickFolder("Schritt 1: Ordner mit den Kundenberater-Dateien wählen", CStr(Cfg("stOrdner")))
+    If Len(folder) = 0 Then Exit Sub
+    RunCheck folder
+End Sub
+
+Private Function RunCheck(ByVal folder As String) As String
+    Dim files() As String, nFiles As Long, i As Long
+    Dim sNames() As String, sTypes() As String, sReq() As Boolean, nCols As Long
+    Dim wsInv As Worksheet, wsProf As Worksheet, profRow As Long
+    Dim wb As Workbook, ws As Worksheet, wasOpen As Boolean
+    Dim status As String, details As String, nData As Long, nHdr As Long, errMsg As String
+    Dim worst As String, cntOk As Long, cntWarn As Long, cntErr As Long, totalRows As Long
+    Dim fso As Object, fName As String, shName As String, msg As String
+    Dim lblId As String, lblSite As String, lblName As String, lblBits As Long, lblTxt As String
+    Dim lblCount As Object, lk As Variant
+
+    nFiles = ListSourceFiles(folder, files)
+    If nFiles = 0 Then
+        MsgBox "Im Ordner wurden keine Excel-Dateien (.xlsx/.xlsm) gefunden:" & vbLf & folder, vbExclamation
+        Exit Function
+    End If
+
+    nCols = LoadSchema(sNames, sTypes, sReq)
+    If nCols = 0 Then
+        If MsgBox("Im Blatt 'Schema' ist noch kein Soll-Schema hinterlegt." & vbLf & vbLf & _
+                  "Spalten aus der ersten Datei übernehmen?" & vbLf & files(1) & vbLf & vbLf & _
+                  "(Besser: 'Nein' und vorher 'Schema aus Vorlage einlesen' mit der Original-Vorlage.)", _
+                  vbYesNo + vbQuestion) = vbNo Then Exit Function
+        If Not SchemaFromFile(files(1), False) Then Exit Function
+        nCols = LoadSchema(sNames, sTypes, sReq)
+        If nCols = 0 Then Exit Function
+    End If
+
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set wsInv = ThisWorkbook.Worksheets(SH_INV)
+    Set wsProf = ThisWorkbook.Worksheets(SH_PROF)
+    PrepareSheet wsInv, Array("Nr", "Datei", "Geändert am", "Tabellenblatt", "Vertraulichkeit", "Spalten", "Datenzeilen", "Status", "Details"), _
+                 Array("B", "D", "E", "H", "I")
+    PrepareSheet wsProf, Array("Datei", "Nr", "Spalte (Soll)", "Spalte (Datei)", "Soll-Typ", "Text", "Zahl", "Datum", _
+                               "Ja/Nein", "Fehlerwerte", "Leer", "Erkannter Typ", "Typ-Abweichungen", "Pflicht leer"), _
+                 Array("A", "C", "D", "E", "L")
+    wsInv.Columns("C").NumberFormat = "dd.mm.yyyy hh:mm:ss"
+    profRow = 2
+    worst = "OK"
+    Set lblCount = CreateObject("Scripting.Dictionary")
+
+    'Status ungültig machen, bis die Prüfung durch ist
+    SetCfg "stErgebnis", ""
+    SetCfg "stOrdner", folder
+
+    AppFast
+    On Error GoTo Fehler
+    For i = 1 To nFiles
+        fName = fso.GetFileName(files(i))
+        Application.StatusBar = "Schritt 1 - prüfe Datei " & i & " von " & nFiles & ": " & fName
+        status = "OK": details = "": nData = 0: nHdr = 0: shName = "": lblTxt = "?"
+        Set wb = Nothing: Set ws = Nothing
+
+        On Error Resume Next
+        Set wb = OpenSource(files(i), wasOpen)
+        errMsg = Err.Description
+        Err.Clear
+        On Error GoTo Fehler
+
+        If wb Is Nothing Then
+            Escalate status, "FEHLER"
+            AddDetail details, "Datei lässt sich nicht öffnen (evtl. verschlüsseltes Label ohne Berechtigung): " & errMsg
+        Else
+            ReadLabel wb, lblId, lblSite, lblName, lblBits
+            lblTxt = LabelText(lblId, lblName, lblBits)
+            Set ws = GetDataSheet(wb)
+            If ws Is Nothing Then
+                Escalate status, "FEHLER"
+                AddDetail details, "Tabellenblatt '" & CStr(Cfg("cfgBlatt")) & "' fehlt"
+            Else
+                shName = ws.Name
+                CheckSheet ws, sNames, sTypes, sReq, nCols, status, details, nData, nHdr, wsProf, profRow, fName
+            End If
+            CloseSource wb, wasOpen
+            Set wb = Nothing
+        End If
+
+        If status <> "FEHLER" And nData = 0 Then
+            Escalate status, "WARNUNG"
+            AddDetail details, "Keine Datenzeilen ausgefüllt"
+        End If
+
+        wsInv.Cells(i + 1, 1).Resize(1, 9).Value = Array(i, fName, FileDateTime(files(i)), shName, lblTxt, nHdr, nData, status, details)
+        wsInv.Cells(i + 1, 8).Interior.Color = StatusColor(status)
+        lblCount(lblTxt) = lblCount(lblTxt) + 1
+        totalRows = totalRows + nData
+        Select Case status
+            Case "OK": cntOk = cntOk + 1
+            Case "WARNUNG": cntWarn = cntWarn + 1
+            Case Else: cntErr = cntErr + 1
+        End Select
+        Escalate worst, status
+    Next i
+
+    FinishSheet wsInv, nFiles + 1, 9
+    wsInv.Columns("I").ColumnWidth = 100
+    wsInv.Columns("I").WrapText = True
+    FinishSheet wsProf, profRow - 1, 14
+    AppRestore
+
+    SetCfg "stOrdner", folder
+    SetCfg "stZeit", Now
+    SetCfg "stSchema", SchemaSignature(sNames, sTypes, sReq, nCols)
+    SetCfg "stErgebnis", worst
+    wsInv.Activate
+
+    msg = "Geprüft: " & nFiles & " Dateien mit insgesamt " & totalRows & " Datenzeilen." & vbLf & vbLf & _
+          "OK: " & cntOk & vbLf & "Warnungen: " & cntWarn & vbLf & "Fehler: " & cntErr & vbLf & vbLf & _
+          "Vertraulichkeit:" & vbLf
+    For Each lk In lblCount.Keys
+        msg = msg & "   " & lk & ": " & lblCount(lk) & " Datei(en)" & vbLf
+    Next lk
+    msg = msg & vbLf
+    Select Case worst
+        Case "OK"
+            msg = msg & "Alle Dateien haben dasselbe Schema. Schritt 2 (Konsolidieren) ist freigegeben."
+        Case "WARNUNG"
+            msg = msg & "Die Spaltenstruktur ist überall gleich, es gibt aber Hinweise " & _
+                        "(Datentypen, Pflichtfelder, leere Dateien) - siehe Blatt 'Inventar'." & vbLf & _
+                        "Konsolidieren ist nach Rückfrage möglich."
+        Case Else
+            msg = msg & "Mindestens eine Datei weicht vom Schema ab - siehe Blatt 'Inventar'." & vbLf & _
+                        "Konsolidieren ist gesperrt, bis alle Fehler behoben sind."
+    End Select
+    MsgBox msg, IIf(worst = "FEHLER", vbExclamation, vbInformation), "Schritt 1: Prüfung"
+    RunCheck = worst
+    Exit Function
+
+Fehler:
+    errMsg = Err.Description
+    CloseSource wb, wasOpen
+    AppRestore
+    MsgBox "Unerwarteter Fehler bei der Prüfung (Datei " & fName & "):" & vbLf & errMsg, vbCritical
+    RunCheck = "FEHLER"
+End Function
+
+Private Sub CheckSheet(ByVal ws As Worksheet, sNames() As String, sTypes() As String, sReq() As Boolean, _
+                       ByVal nCols As Long, ByRef status As String, ByRef details As String, _
+                       ByRef nData As Long, ByRef nHdr As Long, ByVal wsProf As Worksheet, _
+                       ByRef profRow As Long, ByVal fName As String)
+    Dim hr As Long, c As Long, r As Long, maxC As Long, h As String, k As Long
+    Dim lastRow As Long, lastCol As Long, arr As Variant, maxRows As Long, beyond As Long
+    Dim cnt() As Long, viol() As Long, missReq() As Long, ex() As String, exReq() As String
+    Dim hdrFound() As String, prof() As Variant
+
+    hr = HeaderRow()
+    nHdr = LastHeaderCol(ws, hr)
+    maxC = MaxL(nHdr, nCols)
+    ReDim hdrFound(1 To maxC)
+
+    '--- 1. Struktur: Anzahl, Namen und Reihenfolge der Spalten
+    If nHdr <> nCols Then
+        Escalate status, "FEHLER"
+        AddDetail details, "Spaltenanzahl " & nHdr & " statt " & nCols
+    End If
+    For c = 1 To maxC
+        h = NormHeader(ws.Cells(hr, c).Value)
+        hdrFound(c) = h
+        If c > nCols Then
+            Escalate status, "FEHLER"
+            AddDetail details, "Zusätzliche Spalte " & ColLetter(c) & ": """ & h & """"
+        ElseIf StrComp(h, sNames(c), vbTextCompare) <> 0 Then
+            Escalate status, "FEHLER"
+            If Len(h) = 0 Then
+                AddDetail details, "Spalte " & ColLetter(c) & " fehlt/leer, erwartet: """ & sNames(c) & """"
+            Else
+                AddDetail details, "Spalte " & ColLetter(c) & ": """ & h & """ statt """ & sNames(c) & """"
+            End If
+        End If
+    Next c
+
+    '--- 2. Blattschutz noch aktiv?
+    If Len(CStr(Cfg("cfgPasswort"))) > 0 And Not ws.ProtectContents Then
+        Escalate status, "WARNUNG"
+        AddDetail details, "Blattschutz ist nicht (mehr) aktiv"
+    End If
+
+    '--- 3. Daten: Typen, Pflichtfelder, Daten außerhalb des Bereichs
+    ReDim cnt(1 To nCols, 1 To 6)
+    ReDim viol(1 To nCols)
+    ReDim missReq(1 To nCols)
+    ReDim ex(1 To nCols)
+    ReDim exReq(1 To nCols)
+
+    lastRow = LastUsedRow(ws)
+    If lastRow > hr Then
+        lastCol = LastUsedCol(ws)
+        If lastCol > nCols Then
+            If Application.WorksheetFunction.CountA(ws.Range(ws.Cells(hr + 1, nCols + 1), ws.Cells(lastRow, lastCol))) > 0 Then
+                Escalate status, "FEHLER"
+                AddDetail details, "Daten rechts neben der letzten Spalte (bis Spalte " & ColLetter(lastCol) & ")"
+            End If
+        End If
+
+        maxRows = NzLong(Cfg("cfgZeilen"), 0)
+        arr = ReadBlock(ws.Range(ws.Cells(hr + 1, 1), ws.Cells(lastRow, nCols)))
+        For r = 1 To UBound(arr, 1)
+            If Not RowIsEmpty(arr, r, nCols) Then
+                nData = nData + 1
+                If maxRows > 0 And r > maxRows Then beyond = beyond + 1
+                For c = 1 To nCols
+                    k = KindIndex(ValueKind(arr(r, c)))
+                    cnt(c, k) = cnt(c, k) + 1
+                    If k = 6 Then           'leer
+                        If sReq(c) Then
+                            missReq(c) = missReq(c) + 1
+                            If missReq(c) <= 3 Then exReq(c) = AppendEx(exReq(c), ColLetter(c) & (hr + r))
+                        End If
+                    ElseIf Not TypeOk(k, sTypes(c)) Then
+                        viol(c) = viol(c) + 1
+                        If viol(c) <= 3 Then ex(c) = AppendEx(ex(c), ColLetter(c) & (hr + r))
+                    End If
+                Next c
+            End If
+        Next r
+
+        For c = 1 To nCols
+            If viol(c) > 0 Then
+                Escalate status, "WARNUNG"
+                AddDetail details, """" & sNames(c) & """: " & viol(c) & " Wert(e) mit falschem Typ oder Fehlerwert " & _
+                                   "(Soll: " & StrConv(sTypes(c), vbProperCase) & "), z.B. " & ex(c)
+            End If
+            If missReq(c) > 0 Then
+                Escalate status, "WARNUNG"
+                AddDetail details, """" & sNames(c) & """: Pflichtfeld in " & missReq(c) & " Zeile(n) leer, z.B. " & exReq(c)
+            End If
+        Next c
+        If beyond > 0 Then
+            Escalate status, "WARNUNG"
+            AddDetail details, beyond & " Datenzeile(n) unterhalb der freigegebenen " & maxRows & " Zeilen"
+        End If
+    End If
+
+    '--- 4. Spaltenprofil schreiben
+    ReDim prof(1 To nCols, 1 To 14)
+    For c = 1 To nCols
+        prof(c, 1) = fName
+        prof(c, 2) = c
+        prof(c, 3) = sNames(c)
+        prof(c, 4) = hdrFound(c)
+        prof(c, 5) = StrConv(sTypes(c), vbProperCase)
+        For k = 1 To 6
+            prof(c, 5 + k) = cnt(c, k)
+        Next k
+        prof(c, 12) = DominantKind(cnt, c)
+        prof(c, 13) = viol(c)
+        prof(c, 14) = missReq(c)
+    Next c
+    wsProf.Cells(profRow, 1).Resize(nCols, 14).Value = prof
+    profRow = profRow + nCols
+End Sub
+
+'==============================================================================
+'  SCHRITT 2: KONSOLIDIEREN
+'==============================================================================
+
+Public Sub Ordner_Konsolidieren()
+    Dim folder As String, st As String, msg As String, prompt As String
+    Dim files() As String, nFiles As Long, i As Long, r As Long, c As Long
+    Dim sNames() As String, sTypes() As String, sReq() As Boolean, nCols As Long
+    Dim wb As Workbook, ws As Worksheet, wasOpen As Boolean, hr As Long, lastRow As Long
+    Dim blocks As Collection, arr As Variant, fileRows() As Long, total As Long, outRow As Long
+    Dim outArr() As Variant, textCol() As Boolean, fso As Object
+    Dim outWb As Workbook, outWs As Worksheet, wsQ As Worksheet, outPath As String, shName As String
+    Dim hdrOut() As String, fmtOut() As String, widthOut() As Double, zCol As Long, zName As String
+    Dim lblId As String, lblSite As String, lblName As String, lblBits As Long, lblTexts() As String
+    Dim bestRank As Long, bestId As String, bestSite As String, bestName As String, bestBits As Long, lblOk As Boolean
+
+    If Not IsSetup() Then Exit Sub
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    folder = CStr(Cfg("stOrdner"))
+    st = CStr(Cfg("stErgebnis"))
+
+    If Len(folder) = 0 Or Len(st) = 0 Then
+        MsgBox "Bitte zuerst Schritt 1 (Ordner prüfen) ausführen.", vbExclamation
+        Exit Sub
+    End If
+    If Not fso.FolderExists(folder) Then
+        MsgBox "Der zuletzt geprüfte Ordner existiert nicht mehr:" & vbLf & folder, vbExclamation
+        Exit Sub
+    End If
+    If st = "FEHLER" Then
+        MsgBox "Die letzte Prüfung des Ordners" & vbLf & folder & vbLf & _
+               "hat FEHLER ergeben (siehe Blatt 'Inventar')." & vbLf & vbLf & _
+               "Bitte die Dateien korrigieren und Schritt 1 wiederholen.", vbExclamation
+        Exit Sub
+    End If
+    If Not InventoryStillValid(folder, msg) Then
+        MsgBox msg & vbLf & vbLf & "Bitte Schritt 1 (Ordner prüfen) erneut ausführen.", vbExclamation
+        Exit Sub
+    End If
+
+    nCols = LoadSchema(sNames, sTypes, sReq)
+    nFiles = ListSourceFiles(folder, files)
+    prompt = "Ordner:" & vbLf & folder & vbLf & vbLf & nFiles & " Dateien werden zu einer Datei zusammengeführt."
+    If st = "WARNUNG" Then
+        prompt = prompt & vbLf & vbLf & "Achtung: Die Prüfung hat WARNUNGEN ergeben (siehe Blatt 'Inventar')." & _
+                 vbLf & "Trotzdem konsolidieren?"
+    Else
+        prompt = prompt & vbLf & vbLf & "Fortfahren?"
+    End If
+    If MsgBox(prompt, vbYesNo + vbQuestion, "Schritt 2: Konsolidieren") = vbNo Then Exit Sub
+
+    hr = HeaderRow()
+    Set blocks = New Collection
+    ReDim fileRows(1 To nFiles)
+    ReDim fmtOut(1 To nCols + 1)
+    ReDim widthOut(1 To nCols + 1)
+    ReDim hdrOut(1 To nCols + 1)
+    ReDim lblTexts(1 To nFiles)
+    bestRank = -1
+
+    AppFast
+    On Error GoTo Fehler
+
+    '--- Daten einlesen
+    For i = 1 To nFiles
+        Application.StatusBar = "Schritt 2 - lese Datei " & i & " von " & nFiles & ": " & fso.GetFileName(files(i))
+        Set wb = OpenSource(files(i), wasOpen)
+        If wasOpen And Not wb.Saved Then Err.Raise vbObjectError + 11, , "Ungespeicherte Änderungen in " & _
+            fso.GetFileName(files(i)) & " - bitte speichern und Schritt 1 wiederholen."
+        Set ws = GetDataSheet(wb)
+        If ws Is Nothing Then Err.Raise vbObjectError + 10, , "Tabellenblatt fehlt in " & fso.GetFileName(files(i))
+        If ReadLabel(wb, lblId, lblSite, lblName, lblBits) Then
+            If LabelRank(lblName) > bestRank Then
+                bestRank = LabelRank(lblName)
+                bestId = lblId: bestSite = lblSite: bestName = lblName: bestBits = lblBits
+            End If
+        End If
+        lblTexts(i) = LabelText(lblId, lblName, lblBits)
+        If i = 1 Then
+            'Formate (Zahl-/Datumsformat, Spaltenbreite) aus der ersten Datei übernehmen
+            For c = 1 To nCols
+                fmtOut(c) = CStr(ws.Cells(hr + 1, c).NumberFormat)
+                widthOut(c) = ws.Columns(c).ColumnWidth
+            Next c
+            shName = ws.Name
+        End If
+        lastRow = LastUsedRow(ws)
+        If lastRow > hr Then
+            arr = ReadBlock(ws.Range(ws.Cells(hr + 1, 1), ws.Cells(lastRow, nCols)))
+            fileRows(i) = CompactRows(arr, nCols)
+        Else
+            arr = Empty
+            fileRows(i) = 0
+        End If
+        blocks.Add arr
+        total = total + fileRows(i)
+        CloseSource wb, wasOpen
+        Set wb = Nothing
+    Next i
+
+    If total = 0 Then
+        AppRestore
+        MsgBox "In den Dateien sind keine Datenzeilen ausgefüllt - nichts zu konsolidieren.", vbExclamation
+        Exit Sub
+    End If
+
+    '--- Ausgabe-Array aufbauen (+ Spalte Quelldatei)
+    zName = NormHeader(Cfg("cfgZuteilung"))
+    ReDim textCol(1 To nCols)
+    For c = 1 To nCols
+        hdrOut(c) = sNames(c)
+        textCol(c) = (fmtOut(c) = "@")
+        If StrComp(sNames(c), zName, vbTextCompare) = 0 Then zCol = c
+    Next c
+    hdrOut(nCols + 1) = COL_QUELLE
+    fmtOut(nCols + 1) = "@"
+    widthOut(nCols + 1) = 32
+
+    ReDim outArr(1 To total, 1 To nCols + 1)
+    outRow = 0
+    For i = 1 To nFiles
+        If fileRows(i) > 0 Then
+            arr = blocks(i)
+            For r = 1 To fileRows(i)
+                outRow = outRow + 1
+                For c = 1 To nCols
+                    outArr(outRow, c) = CellSafe(arr(r, c), textCol(c))
+                Next c
+                outArr(outRow, nCols + 1) = fso.GetBaseName(files(i))
+            Next r
+        End If
+    Next i
+    Set blocks = Nothing
+
+    '--- neue Mappe schreiben
+    Application.StatusBar = "Schritt 2 - schreibe konsolidierte Datei ..."
+    Set outWb = Workbooks.Add(xlWBATWorksheet)
+    Set outWs = outWb.Worksheets(1)
+    outWs.Name = shName
+    WriteTable outWs, hdrOut, fmtOut, widthOut, outArr, total, nCols + 1, "tblKonsolidiert", zCol
+
+    'Blatt "Quellen" als Nachweis
+    Set wsQ = outWb.Worksheets.Add(After:=outWs)
+    If StrComp(shName, "Quellen", vbTextCompare) = 0 Then wsQ.Name = "Quellen (Info)" Else wsQ.Name = "Quellen"
+    wsQ.Columns("A").NumberFormat = "@"
+    wsQ.Columns("D").NumberFormat = "@"
+    wsQ.Range("A1:D1").Value = Array("Datei", "Geändert am", "Datenzeilen", "Vertraulichkeit")
+    wsQ.Range("A1:D1").Font.Bold = True
+    For i = 1 To nFiles
+        wsQ.Cells(i + 1, 1).Value = fso.GetFileName(files(i))
+        wsQ.Cells(i + 1, 2).Value = FileDateTime(files(i))
+        wsQ.Cells(i + 1, 3).Value = fileRows(i)
+        wsQ.Cells(i + 1, 4).Value = lblTexts(i)
+    Next i
+    wsQ.Cells(nFiles + 3, 1).Value = "Konsolidiert am"
+    wsQ.Cells(nFiles + 3, 2).Value = Now
+    wsQ.Cells(nFiles + 4, 1).Value = "Ordner"
+    wsQ.Cells(nFiles + 4, 2).NumberFormat = "@"
+    wsQ.Cells(nFiles + 4, 2).Value = folder
+    wsQ.Range("B2:B" & nFiles + 3).NumberFormat = "dd.mm.yyyy hh:mm:ss"
+    wsQ.Columns("A:D").AutoFit
+    outWs.Activate
+    FreezeTop outWb
+
+    outPath = fso.BuildPath(folder, GetPrefix() & SafeFileName(fso.GetFileName(folder)) & "_" & _
+                                    Format$(Now, "yyyy-mm-dd_hhnnss") & ".xlsx")
+    If Len(bestId) > 0 Then lblOk = ApplyLabel(outWb, bestId, bestSite, bestName, bestBits)
+    outWb.SaveAs Filename:=outPath, FileFormat:=xlOpenXMLWorkbook
+    AppRestore
+
+    SetCfg "stKonsDatei", outPath
+    outWb.Activate
+
+    msg = "Fertig: " & total & " Zeilen aus " & nFiles & " Dateien zusammengeführt." & vbLf & vbLf & _
+          "Gespeichert als:" & vbLf & outPath & vbLf & vbLf
+    If Len(bestId) = 0 Then
+        msg = msg & "Vertraulichkeit: Die Quelldateien haben kein Label - bitte bei Bedarf manuell setzen." & vbLf & vbLf
+    ElseIf lblOk Then
+        msg = msg & "Vertraulichkeit: " & LabelText(bestId, bestName, bestBits) & " (höchstes Label der Quelldateien)" & vbLf & vbLf
+    Else
+        msg = msg & "ACHTUNG: Das Label """ & LabelText(bestId, bestName, bestBits) & """ konnte nicht automatisch " & _
+                    "gesetzt werden. Bitte in der Datei manuell setzen und speichern!" & vbLf & vbLf
+    End If
+    If zCol > 0 Then
+        msg = msg & "Nächster Schritt: In der (gelb markierten) Spalte """ & hdrOut(zCol) & """ " & _
+                    "die Junior Talents eintragen, speichern und dann Schritt 3 ausführen."
+    Else
+        msg = msg & "Hinweis: Die Zuteilungsspalte """ & zName & """ (Blatt 'Steuerung') kommt im Schema nicht vor. " & _
+                    "Schritt 3 braucht diese Spalte."
+    End If
+    MsgBox msg, vbInformation, "Schritt 2: Konsolidieren"
+    Exit Sub
+
+Fehler:
+    msg = Err.Description
+    CloseSource wb, wasOpen
+    CloseNoSave outWb
+    AppRestore
+    MsgBox "Konsolidierung abgebrochen:" & vbLf & msg, vbCritical
+End Sub
+
+Private Function InventoryStillValid(ByVal folder As String, ByRef msg As String) As Boolean
+    Dim files() As String, n As Long, i As Long, lastR As Long, nm As String
+    Dim wsInv As Worksheet, d As Object, fso As Object
+    Dim sNames() As String, sTypes() As String, sReq() As Boolean, nCols As Long
+
+    nCols = LoadSchema(sNames, sTypes, sReq)
+    If nCols = 0 Then
+        msg = "Im Blatt 'Schema' ist kein Schema hinterlegt."
+        Exit Function
+    End If
+    If CStr(Cfg("stSchema")) <> SchemaSignature(sNames, sTypes, sReq, nCols) Then
+        msg = "Das Schema wurde seit der letzten Prüfung geändert."
+        Exit Function
+    End If
+
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set d = CreateObject("Scripting.Dictionary")
+    d.CompareMode = vbTextCompare
+    Set wsInv = ThisWorkbook.Worksheets(SH_INV)
+    lastR = wsInv.Cells(wsInv.Rows.Count, 2).End(xlUp).Row
+    For i = 2 To lastR
+        d(CStr(wsInv.Cells(i, 2).Value)) = Format$(wsInv.Cells(i, 3).Value, "yyyy-mm-dd hh:nn:ss")
+    Next i
+
+    n = ListSourceFiles(folder, files)
+    If n <> d.Count Then
+        msg = "Die Anzahl der Dateien im Ordner hat sich seit der Prüfung geändert (" & d.Count & " -> " & n & ")."
+        Exit Function
+    End If
+    For i = 1 To n
+        nm = fso.GetFileName(files(i))
+        If Not d.Exists(nm) Then
+            msg = "Neue Datei seit der Prüfung: " & nm
+            Exit Function
+        End If
+        If d(nm) <> Format$(FileDateTime(files(i)), "yyyy-mm-dd hh:nn:ss") Then
+            msg = "Datei wurde seit der Prüfung verändert: " & nm
+            Exit Function
+        End If
+    Next i
+    InventoryStillValid = True
+End Function
+
+'==============================================================================
+'  SCHRITT 3: NACH JUNIOR TALENT AUFTEILEN
+'==============================================================================
+
+Public Sub Nach_Junior_Aufteilen()
+    Dim path As String, ans As VbMsgBoxResult, wb As Workbook, ws As Worksheet, wasOpen As Boolean
+    Dim lastCol As Long, lastRow As Long, c As Long, r As Long, i As Long, j As Long, n As Long
+    Dim hdr() As String, fmts() As String, widths() As Double, textCol() As Boolean, data As Variant
+    Dim zCol As Long, zName As String, groups As Object, usedNames As Object, idx As Collection
+    Dim key As String, k As Variant, v As Variant, nEmpty As Long, nOut As Long
+    Dim fso As Object, outDir As String, outPath As String, baseName As String, msg As String
+    Dim outWb As Workbook, outArr() As Variant, protectOut As Boolean, pw As String
+    Dim lblId As String, lblSite As String, lblName As String, lblBits As Long, lblFail As Long
+
+    If Not IsSetup() Then Exit Sub
+    Set fso = CreateObject("Scripting.FileSystemObject")
+
+    '--- Datei bestimmen
+    path = CStr(Cfg("stKonsDatei"))
+    If Len(path) > 0 Then
+        If fso.FileExists(path) Then
+            ans = MsgBox("Diese konsolidierte Datei aufteilen?" & vbLf & vbLf & path & vbLf & vbLf & _
+                         "Ja = diese Datei" & vbLf & "Nein = andere Datei auswählen", _
+                         vbYesNoCancel + vbQuestion, "Schritt 3: Aufteilen")
+            If ans = vbCancel Then Exit Sub
+            If ans = vbNo Then path = ""
+        Else
+            path = ""
+        End If
+    End If
+    If Len(path) = 0 Then
+        path = PickFile("Schritt 3: Konsolidierte Datei wählen", CStr(Cfg("stOrdner")))
+        If Len(path) = 0 Then Exit Sub
+    End If
+
+    'Falls die Datei offen ist: ungespeicherte Änderungen zuerst speichern
+    Set wb = FindOpenWorkbook(path)
+    If Not wb Is Nothing Then
+        If Not wb.Saved Then
+            If MsgBox("Die Datei ist geöffnet und hat ungespeicherte Änderungen." & vbLf & _
+                      "Jetzt speichern und fortfahren?", vbYesNo + vbQuestion) = vbNo Then Exit Sub
+            wb.Save
+        End If
+    End If
+    Set wb = Nothing
+
+    zName = NormHeader(Cfg("cfgZuteilung"))
+    protectOut = (LCase$(Trim$(CStr(Cfg("cfgSchutzAusgabe")))) = "ja")
+    pw = CStr(Cfg("cfgPasswort"))
+
+    AppFast
+    On Error GoTo Fehler
+
+    '--- einlesen (Kopfzeile in der konsolidierten Datei = Zeile 1)
+    Set wb = OpenSource(path, wasOpen)
+    Set ws = wb.Worksheets(1)
+    ReadLabel wb, lblId, lblSite, lblName, lblBits
+    lastCol = LastHeaderCol(ws, 1)
+    If lastCol = 0 Then Err.Raise vbObjectError + 20, , "Keine Spaltenüberschriften in Zeile 1."
+    ReDim hdr(1 To lastCol)
+    ReDim fmts(1 To lastCol)
+    ReDim widths(1 To lastCol)
+    ReDim textCol(1 To lastCol)
+    For c = 1 To lastCol
+        hdr(c) = NormHeader(ws.Cells(1, c).Value)
+        fmts(c) = CStr(ws.Cells(2, c).NumberFormat)
+        widths(c) = ws.Columns(c).ColumnWidth
+        textCol(c) = (fmts(c) = "@")
+        If StrComp(hdr(c), zName, vbTextCompare) = 0 Then zCol = c
+    Next c
+    If zCol = 0 Then Err.Raise vbObjectError + 21, , "Die Spalte """ & zName & """ wurde in Zeile 1 nicht gefunden."
+    lastRow = LastUsedRow(ws)
+    If lastRow < 2 Then Err.Raise vbObjectError + 22, , "Die Datei enthält keine Datenzeilen."
+    data = ReadBlock(ws.Range(ws.Cells(2, 1), ws.Cells(lastRow, lastCol)))
+    CloseSource wb, wasOpen
+    Set wb = Nothing
+
+    '--- gruppieren
+    Set groups = CreateObject("Scripting.Dictionary")
+    groups.CompareMode = vbTextCompare
+    For r = 1 To UBound(data, 1)
+        If Not RowIsEmpty(data, r, lastCol) Then
+            v = data(r, zCol)
+            Select Case ValueKind(v)
+                Case "leer", "fehler"
+                    key = NICHT_ZUGETEILT
+                    nEmpty = nEmpty + 1
+                Case Else
+                    key = CleanText(CStr(v))
+            End Select
+            If Not groups.Exists(key) Then groups.Add key, New Collection
+            groups(key).Add r
+        End If
+    Next r
+
+    If groups.Count = 0 Or (groups.Count = 1 And nEmpty > 0) Then
+        AppRestore
+        MsgBox "In der Spalte """ & hdr(zCol) & """ ist noch niemand eingetragen.", vbExclamation
+        Exit Sub
+    End If
+    If nEmpty > 0 Then
+        Application.ScreenUpdating = True
+        If MsgBox(nEmpty & " Zeile(n) haben keine Zuteilung." & vbLf & _
+                  "Sie werden in die Datei '" & NICHT_ZUGETEILT & ".xlsx' geschrieben." & vbLf & vbLf & _
+                  "Fortfahren?", vbYesNo + vbQuestion) = vbNo Then
+            AppRestore
+            Exit Sub
+        End If
+        Application.ScreenUpdating = False
+    End If
+
+    '--- Unterordner anlegen
+    outDir = fso.BuildPath(fso.GetParentFolderName(path), "Aufteilung_Junior_Talents_" & Format$(Now, "yyyy-mm-dd_hhnnss"))
+    fso.CreateFolder outDir
+
+    '--- pro Junior Talent eine Datei
+    Set usedNames = CreateObject("Scripting.Dictionary")
+    usedNames.CompareMode = vbTextCompare
+    For Each k In groups.Keys
+        Set idx = groups(k)
+        n = idx.Count
+        nOut = nOut + 1
+        Application.StatusBar = "Schritt 3 - Datei " & nOut & " von " & groups.Count & ": " & CStr(k)
+        ReDim outArr(1 To n, 1 To lastCol)
+        For i = 1 To n
+            r = idx(i)
+            For c = 1 To lastCol
+                outArr(i, c) = CellSafe(data(r, c), textCol(c))
+            Next c
+        Next i
+
+        baseName = SafeFileName(CStr(k))
+        If Len(baseName) = 0 Then baseName = "Unbenannt"
+        If usedNames.Exists(baseName) Then
+            j = 2
+            Do While usedNames.Exists(baseName & "_" & j)
+                j = j + 1
+            Loop
+            baseName = baseName & "_" & j
+        End If
+        usedNames.Add baseName, True
+        outPath = fso.BuildPath(outDir, baseName & ".xlsx")
+
+        Set outWb = Workbooks.Add(xlWBATWorksheet)
+        outWb.Worksheets(1).Name = "Kunden"
+        WriteTable outWb.Worksheets(1), hdr, fmts, widths, outArr, n, lastCol, "tblKunden", 0
+        If protectOut Then ProtectOutput outWb.Worksheets(1), n, lastCol, pw
+        FreezeTop outWb
+        If Len(lblId) > 0 Then
+            If Not ApplyLabel(outWb, lblId, lblSite, lblName, lblBits) Then lblFail = lblFail + 1
+        End If
+        outWb.SaveAs Filename:=outPath, FileFormat:=xlOpenXMLWorkbook
+        outWb.Close SaveChanges:=False
+        Set outWb = Nothing
+    Next k
+    AppRestore
+
+    msg = nOut & " Dateien erstellt in:" & vbLf & outDir
+    If nEmpty > 0 Then msg = msg & vbLf & vbLf & "Davon " & NICHT_ZUGETEILT & ".xlsx mit " & nEmpty & " Zeile(n) ohne Zuteilung."
+    If Len(lblId) = 0 Then
+        msg = msg & vbLf & vbLf & "Vertraulichkeit: Die konsolidierte Datei hat kein Label - die Junior-Dateien daher auch nicht."
+    ElseIf lblFail = 0 Then
+        msg = msg & vbLf & vbLf & "Vertraulichkeit aller Dateien: " & LabelText(lblId, lblName, lblBits)
+    Else
+        msg = msg & vbLf & vbLf & "ACHTUNG: Bei " & lblFail & " Datei(en) konnte das Label """ & _
+                    LabelText(lblId, lblName, lblBits) & """ nicht gesetzt werden - bitte manuell nachholen!"
+    End If
+    If MsgBox(msg & vbLf & vbLf & "Ordner jetzt öffnen?", vbYesNo + vbInformation, "Schritt 3: Aufteilen") = vbYes Then
+        On Error Resume Next
+        Shell "explorer.exe """ & outDir & """", vbNormalFocus
+    End If
+    Exit Sub
+
+Fehler:
+    msg = Err.Description
+    CloseSource wb, wasOpen
+    CloseNoSave outWb
+    AppRestore
+    MsgBox "Aufteilen abgebrochen:" & vbLf & msg, vbCritical
+End Sub
+
+'==============================================================================
+'  AUSGABE-HILFEN
+'==============================================================================
+
+Private Sub WriteTable(ByVal ws As Worksheet, hdr() As String, fmts() As String, widths() As Double, _
+                       data As Variant, ByVal nRows As Long, ByVal nC As Long, _
+                       ByVal tblName As String, ByVal markCol As Long)
+    Dim c As Long, lo As ListObject, hdrArr() As Variant
+    ReDim hdrArr(1 To 1, 1 To nC)
+    For c = 1 To nC
+        hdrArr(1, c) = hdr(c)
+        If widths(c) > 0 Then ws.Columns(c).ColumnWidth = widths(c)
+        ws.Range(ws.Cells(2, c), ws.Cells(nRows + 1, c)).NumberFormat = fmts(c)
+    Next c
+    ws.Range(ws.Cells(1, 1), ws.Cells(1, nC)).NumberFormat = "@"
+    ws.Range(ws.Cells(1, 1), ws.Cells(1, nC)).Value = hdrArr
+    ws.Range(ws.Cells(2, 1), ws.Cells(nRows + 1, nC)).Value = data
+    Set lo = ws.ListObjects.Add(xlSrcRange, ws.Range(ws.Cells(1, 1), ws.Cells(nRows + 1, nC)), , xlYes)
+    lo.Name = tblName
+    lo.TableStyle = "TableStyleMedium2"
+    ws.Rows(1).WrapText = True
+    ws.Rows(1).VerticalAlignment = xlTop
+    If markCol > 0 Then lo.ListColumns(markCol).DataBodyRange.Interior.Color = RGB(255, 242, 204)
+End Sub
+
+Private Sub ProtectOutput(ByVal ws As Worksheet, ByVal nRows As Long, ByVal nC As Long, ByVal pw As String)
+    ws.Cells.Locked = True
+    ws.Range(ws.Cells(2, 1), ws.Cells(nRows + 1, nC)).Locked = False
+    ws.Protect Password:=pw, AllowFormattingColumns:=True, AllowFormattingRows:=True, _
+               AllowSorting:=True, AllowFiltering:=True
+End Sub
+
+Private Sub FreezeTop(ByVal wb As Workbook)
+    On Error Resume Next
+    With wb.Windows(1)
+        .FreezePanes = False
+        .SplitColumn = 0
+        .SplitRow = 1
+        .FreezePanes = True
+    End With
+End Sub
+
+Private Sub PrepareSheet(ByVal ws As Worksheet, ByVal hdr As Variant, ByVal textCols As Variant)
+    Dim col As Variant, n As Long
+    If ws.AutoFilterMode Then ws.AutoFilterMode = False
+    ws.Cells.Clear
+    For Each col In textCols
+        ws.Columns(CStr(col)).NumberFormat = "@"
+    Next col
+    n = UBound(hdr) - LBound(hdr) + 1
+    With ws.Range("A1").Resize(1, n)
+        .Value = hdr
+        .Font.Bold = True
+        .Interior.Color = RGB(221, 235, 247)
+    End With
+End Sub
+
+Private Sub FinishSheet(ByVal ws As Worksheet, ByVal lastRow As Long, ByVal nC As Long)
+    If lastRow < 2 Then lastRow = 2
+    ws.Range(ws.Cells(1, 1), ws.Cells(lastRow, nC)).AutoFilter
+    ws.Range(ws.Cells(1, 1), ws.Cells(lastRow, nC)).VerticalAlignment = xlTop
+    ws.Columns(1).Resize(, nC).AutoFit
+    Dim c As Long
+    For c = 1 To nC
+        If ws.Columns(c).ColumnWidth > 45 Then ws.Columns(c).ColumnWidth = 45
+    Next c
+End Sub
+
+Private Function StatusColor(ByVal status As String) As Long
+    Select Case status
+        Case "OK": StatusColor = RGB(198, 239, 206)
+        Case "WARNUNG": StatusColor = RGB(255, 235, 156)
+        Case Else: StatusColor = RGB(255, 199, 206)
+    End Select
+End Function
+
+'Text so schreiben, dass Excel ihn nicht umdeutet (führende Nullen, Formeln, Datum ...)
+Private Function CellSafe(ByVal v As Variant, ByVal isTextCol As Boolean) As Variant
+    Dim s As String
+    If VarType(v) = vbString And Not isTextCol Then
+        s = v
+        If Len(s) > 0 Then
+            If InStr(1, "=+-@", Left$(s, 1)) > 0 Or IsNumeric(s) Or IsDate(s) _
+               Or LCase$(s) = "wahr" Or LCase$(s) = "falsch" Or LCase$(s) = "true" Or LCase$(s) = "false" Then
+                CellSafe = "'" & s
+                Exit Function
+            End If
+        End If
+    End If
+    CellSafe = v
+End Function
+
+'==============================================================================
+'  DATEN-HILFEN
+'==============================================================================
+
+Private Function ReadBlock(ByVal rng As Range) As Variant
+    Dim v As Variant
+    If rng.Cells.CountLarge = 1 Then
+        ReDim v(1 To 1, 1 To 1)
+        v(1, 1) = rng.Value
+    Else
+        v = rng.Value
+    End If
+    ReadBlock = v
+End Function
+
+Private Function RowIsEmpty(arr As Variant, ByVal r As Long, ByVal nCols As Long) As Boolean
+    Dim c As Long
+    For c = 1 To nCols
+        If ValueKind(arr(r, c)) <> "leer" Then Exit Function
+    Next c
+    RowIsEmpty = True
+End Function
+
+'Leere Zeilen entfernen: gefüllte Zeilen nach oben schieben, Anzahl zurückgeben
+Private Function CompactRows(arr As Variant, ByVal nCols As Long) As Long
+    Dim r As Long, w As Long, c As Long
+    For r = 1 To UBound(arr, 1)
+        If Not RowIsEmpty(arr, r, nCols) Then
+            w = w + 1
+            If w <> r Then
+                For c = 1 To nCols
+                    arr(w, c) = arr(r, c)
+                Next c
+            End If
+        End If
+    Next r
+    CompactRows = w
+End Function
+
+Private Function ValueKind(ByVal v As Variant) As String
+    If IsError(v) Then
+        ValueKind = "fehler"
+    ElseIf IsEmpty(v) Then
+        ValueKind = "leer"
+    Else
+        Select Case VarType(v)
+            Case vbString
+                If Len(CleanText(CStr(v))) = 0 Then ValueKind = "leer" Else ValueKind = "text"
+            Case vbDate
+                ValueKind = "datum"
+            Case vbBoolean
+                ValueKind = "bool"
+            Case vbDouble, vbSingle, vbCurrency, vbInteger, vbLong, vbDecimal, vbByte
+                ValueKind = "zahl"
+            Case Else
+                ValueKind = "text"
+        End Select
+    End If
+End Function
+
+'1=Text 2=Zahl 3=Datum 4=Ja/Nein 5=Fehler 6=Leer
+Private Function KindIndex(ByVal kind As String) As Long
+    Select Case kind
+        Case "text": KindIndex = 1
+        Case "zahl": KindIndex = 2
+        Case "datum": KindIndex = 3
+        Case "bool": KindIndex = 4
+        Case "fehler": KindIndex = 5
+        Case Else: KindIndex = 6
+    End Select
+End Function
+
+Private Function TypeOk(ByVal kindIdx As Long, ByVal soll As String) As Boolean
+    If kindIdx = 5 Then Exit Function          'Fehlerwert ist nie ok
+    Select Case soll
+        Case "zahl": TypeOk = (kindIdx = 2)
+        Case "datum": TypeOk = (kindIdx = 3)
+        Case Else: TypeOk = True               'Text / Beliebig
+    End Select
+End Function
+
+Private Function DominantKind(cnt() As Long, ByVal c As Long) As String
+    Dim k As Long, nKinds As Long, last As Long
+    For k = 1 To 4
+        If cnt(c, k) > 0 Then
+            nKinds = nKinds + 1
+            last = k
+        End If
+    Next k
+    If nKinds = 0 Then
+        DominantKind = IIf(cnt(c, 5) > 0, "Fehlerwerte", "leer")
+    ElseIf nKinds > 1 Then
+        DominantKind = "gemischt"
+    Else
+        DominantKind = Choose(last, "Text", "Zahl", "Datum", "Ja/Nein")
+    End If
+End Function
+
+Private Function AppendEx(ByVal s As String, ByVal addr As String) As String
+    If Len(s) > 0 Then s = s & ", "
+    AppendEx = s & addr
+End Function
+
+Private Sub Escalate(ByRef status As String, ByVal newStatus As String)
+    If SevRank(newStatus) > SevRank(status) Then status = newStatus
+End Sub
+
+Private Function SevRank(ByVal s As String) As Long
+    Select Case s
+        Case "FEHLER": SevRank = 2
+        Case "WARNUNG": SevRank = 1
+        Case Else: SevRank = 0
+    End Select
+End Function
+
+Private Sub AddDetail(ByRef details As String, ByVal txt As String)
+    If Len(details) > 0 Then details = details & vbLf
+    details = details & txt
+End Sub
+
+'==============================================================================
+'  VERTRAULICHKEITS-LABELS (Microsoft Purview / Sensitivity Labels)
+'  Late Binding, damit das Modul auch in Excel-Versionen ohne Label-API kompiliert.
+'==============================================================================
+
+Private Function ReadLabel(ByVal wb As Workbook, ByRef lblId As String, ByRef lblSite As String, _
+                           ByRef lblName As String, ByRef lblBits As Long) As Boolean
+    Dim o As Object, li As Object
+    lblId = "": lblSite = "": lblName = "": lblBits = 0
+    On Error GoTo KeinLabel
+    Set o = wb
+    Set li = o.SensitivityLabel.GetLabel()
+    If li Is Nothing Then Exit Function
+    lblId = CStr(li.LabelId)
+    If Len(lblId) = 0 Then Exit Function
+    lblSite = CStr(li.SiteId)
+    lblName = CStr(li.LabelName)
+    lblBits = CLng(li.ContentBits)
+    ReadLabel = True
+    Exit Function
+KeinLabel:
+    lblId = "": lblSite = "": lblName = "": lblBits = 0
+End Function
+
+Private Function ApplyLabel(ByVal wb As Workbook, ByVal lblId As String, ByVal lblSite As String, _
+                            ByVal lblName As String, ByVal lblBits As Long) As Boolean
+    Dim o As Object, li As Object
+    If Len(lblId) = 0 Then Exit Function
+    On Error GoTo Fehlgeschlagen
+    Set o = wb
+    Set li = o.SensitivityLabel.CreateLabelInfo()
+    li.AssignmentMethod = 1                 'PRIVILEGED = wie von Hand gesetzt
+    li.ContentBits = lblBits
+    li.IsEnabled = True
+    li.Justification = "Automatisch übernommen aus den Quelldateien"
+    li.LabelId = lblId
+    li.LabelName = lblName
+    li.SetDate = Now
+    li.SiteId = lblSite
+    o.SensitivityLabel.SetLabel li, li
+    ApplyLabel = True
+    Exit Function
+Fehlgeschlagen:
+    ApplyLabel = False
+End Function
+
+'0 = kein Label, 1 = unbekanntes Label, ab 2 = Position in der Rangfolge (letzter Treffer zählt,
+'damit "Strictly Confidential" höher ist als "Confidential")
+Private Function LabelRank(ByVal lblName As String) As Long
+    Dim parts As Variant, i As Long, p As String
+    If Len(lblName) = 0 Then Exit Function
+    LabelRank = 1
+    parts = Split(CStr(Cfg("cfgLabelRang")), ";")
+    For i = LBound(parts) To UBound(parts)
+        p = LCase$(CleanText(CStr(parts(i))))
+        If Len(p) > 0 Then
+            If InStr(1, LCase$(lblName), p) > 0 Then LabelRank = i + 2
+        End If
+    Next i
+End Function
+
+Private Function LabelText(ByVal lblId As String, ByVal lblName As String, ByVal lblBits As Long) As String
+    Dim s As String
+    If Len(lblId) = 0 Then
+        LabelText = "(kein Label)"
+        Exit Function
+    End If
+    s = lblName
+    If Len(s) = 0 Then s = "(Label " & Left$(lblId, 8) & "...)"
+    If (lblBits And 8) <> 0 Then s = s & " [verschlüsselt]"
+    LabelText = s
+End Function
+
+'==============================================================================
+'  ARBEITSMAPPEN / BLÄTTER
+'==============================================================================
+
+Private Function FindOpenWorkbook(ByVal path As String) As Workbook
+    Dim wb As Workbook
+    For Each wb In Application.Workbooks
+        If StrComp(wb.FullName, path, vbTextCompare) = 0 _
+           Or (LCase$(Left$(wb.FullName, 4)) = "http" And _
+               StrComp(wb.Name, Mid$(path, InStrRev(path, "\") + 1), vbTextCompare) = 0) Then
+            Set FindOpenWorkbook = wb
+            Exit Function
+        End If
+    Next wb
+End Function
+
+Private Function OpenSource(ByVal path As String, ByRef wasOpen As Boolean) As Workbook
+    Dim wb As Workbook
+    Set wb = FindOpenWorkbook(path)
+    If wb Is Nothing Then
+        wasOpen = False
+        Set wb = Application.Workbooks.Open(Filename:=path, UpdateLinks:=0, ReadOnly:=True, _
+                                            AddToMru:=False, Notify:=False)
+    Else
+        wasOpen = True
+    End If
+    Set OpenSource = wb
+End Function
+
+Private Sub CloseSource(ByVal wb As Workbook, ByVal wasOpen As Boolean)
+    On Error Resume Next
+    If wb Is Nothing Then Exit Sub
+    If Not wasOpen Then wb.Close SaveChanges:=False
+End Sub
+
+Private Sub CloseNoSave(ByVal wb As Workbook)
+    On Error Resume Next
+    If Not wb Is Nothing Then wb.Close SaveChanges:=False
+End Sub
+
+Private Function GetDataSheet(ByVal wb As Workbook) As Worksheet
+    Dim nm As String
+    nm = Trim$(CStr(Cfg("cfgBlatt")))
+    If Len(nm) = 0 Then
+        Set GetDataSheet = wb.Worksheets(1)
+    Else
+        On Error Resume Next
+        Set GetDataSheet = wb.Worksheets(nm)
+        On Error GoTo 0
+    End If
+End Function
+
+Private Function HeaderRow() As Long
+    Dim v As Variant
+    v = Cfg("cfgKopfzeile")
+    HeaderRow = 1
+    If IsNumeric(v) Then
+        If CLng(v) >= 1 Then HeaderRow = CLng(v)
+    End If
+End Function
+
+Private Function LastHeaderCol(ByVal ws As Worksheet, ByVal hr As Long) As Long
+    Dim c As Long
+    c = ws.Cells(hr, ws.Columns.Count).End(xlToLeft).Column
+    If c = 1 And Len(NormHeader(ws.Cells(hr, 1).Value)) = 0 Then c = 0
+    LastHeaderCol = c
+End Function
+
+Private Function FindHeaderCol(ByVal ws As Worksheet, ByVal hr As Long, ByVal lastCol As Long, ByVal nm As String) As Long
+    Dim c As Long
+    nm = CleanText(nm)
+    For c = 1 To lastCol
+        If StrComp(NormHeader(ws.Cells(hr, c).Value), nm, vbTextCompare) = 0 Then
+            FindHeaderCol = c
+            Exit Function
+        End If
+    Next c
+End Function
+
+Private Function LastUsedRow(ByVal ws As Worksheet) As Long
+    Dim f As Range
+    Set f = ws.Cells.Find(What:="*", After:=ws.Cells(1, 1), LookIn:=xlFormulas, LookAt:=xlPart, _
+                          SearchOrder:=xlByRows, SearchDirection:=xlPrevious, MatchCase:=False)
+    If Not f Is Nothing Then LastUsedRow = f.Row
+End Function
+
+Private Function LastUsedCol(ByVal ws As Worksheet) As Long
+    Dim f As Range
+    Set f = ws.Cells.Find(What:="*", After:=ws.Cells(1, 1), LookIn:=xlFormulas, LookAt:=xlPart, _
+                          SearchOrder:=xlByColumns, SearchDirection:=xlPrevious, MatchCase:=False)
+    If Not f Is Nothing Then LastUsedCol = f.Column
+End Function
+
+Private Function EnsureSheet(ByVal nm As String) As Worksheet
+    Dim ws As Worksheet
+    On Error Resume Next
+    Set ws = ThisWorkbook.Worksheets(nm)
+    On Error GoTo 0
+    If ws Is Nothing Then
+        Set ws = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+        ws.Name = nm
+    End If
+    Set EnsureSheet = ws
+End Function
+
+Private Sub SetRow(ByVal ws As Worksheet, ByVal r As Long, ByVal lbl As String, ByVal v As Variant, ByVal hint As String)
+    ws.Cells(r, 1).Value = lbl
+    ws.Cells(r, 2).Value = v
+    ws.Cells(r, 3).Value = hint
+End Sub
+
+Private Sub AddButton(ByVal ws As Worksheet, ByVal topPos As Double, ByVal cap As String, ByVal macroName As String)
+    Dim b As Object
+    Set b = ws.Buttons.Add(ws.Columns("E").Left, topPos, 290, 30)
+    b.OnAction = macroName
+    b.Caption = cap
+End Sub
+
+Private Sub AddName(ByVal nm As String, ByVal addr As String)
+    On Error Resume Next
+    ThisWorkbook.Names(nm).Delete
+    On Error GoTo 0
+    ThisWorkbook.Names.Add Name:=nm, RefersTo:="='" & SH_CTRL & "'!" & addr
+End Sub
+
+'==============================================================================
+'  EINSTELLUNGEN / ALLGEMEINES
+'==============================================================================
+
+Private Function IsSetup() As Boolean
+    Dim r1 As Range, r2 As Range
+    On Error Resume Next
+    Set r1 = ThisWorkbook.Names("cfgKopfzeile").RefersToRange
+    Set r2 = ThisWorkbook.Names("cfgLabelRang").RefersToRange
+    On Error GoTo 0
+    If r1 Is Nothing Or r2 Is Nothing Then
+        MsgBox "Das Tool ist noch nicht (vollständig) eingerichtet." & vbLf & _
+               "Bitte das Makro 'Tool_Einrichten' ausführen.", vbExclamation
+    Else
+        IsSetup = True
+    End If
+End Function
+
+Private Function Cfg(ByVal nm As String) As Variant
+    Cfg = ThisWorkbook.Names(nm).RefersToRange.Value
+End Function
+
+Private Sub SetCfg(ByVal nm As String, ByVal v As Variant)
+    ThisWorkbook.Names(nm).RefersToRange.Value = v
+End Sub
+
+Private Function GetPrefix() As String
+    GetPrefix = Trim$(CStr(Cfg("cfgPraefix")))
+    If Len(GetPrefix) = 0 Then GetPrefix = DEFAULT_PREFIX
+End Function
+
+Private Sub AppFast()
+    mCalc = Application.Calculation
+    mAutoSec = Application.AutomationSecurity
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Application.DisplayAlerts = False
+    Application.AskToUpdateLinks = False
+    Application.Calculation = xlCalculationManual
+    Application.AutomationSecurity = msoAutomationSecurityForceDisable
+End Sub
+
+Private Sub AppRestore()
+    On Error Resume Next
+    If mAutoSec <> 0 Then Application.AutomationSecurity = mAutoSec
+    If mCalc <> 0 Then Application.Calculation = mCalc
+    Application.AskToUpdateLinks = True
+    Application.DisplayAlerts = True
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+    Application.StatusBar = False
+End Sub
+
+Private Function PickFolder(ByVal title As String, ByVal startPath As String) As String
+    With Application.FileDialog(msoFileDialogFolderPicker)
+        .Title = title
+        .AllowMultiSelect = False
+        If Len(startPath) > 0 Then
+            If FolderExists(startPath) Then .InitialFileName = AddSlash(startPath)
+        End If
+        If .Show = -1 Then PickFolder = .SelectedItems(1)
+    End With
+End Function
+
+Private Function PickFile(ByVal title As String, ByVal startFolder As String) As String
+    With Application.FileDialog(msoFileDialogFilePicker)
+        .Title = title
+        .AllowMultiSelect = False
+        .Filters.Clear
+        .Filters.Add "Excel-Dateien", "*.xlsx;*.xlsm"
+        If Len(startFolder) > 0 Then
+            If FolderExists(startFolder) Then .InitialFileName = AddSlash(startFolder)
+        End If
+        If .Show = -1 Then PickFile = .SelectedItems(1)
+    End With
+End Function
+
+Private Function ListSourceFiles(ByVal folder As String, ByRef files() As String) As Long
+    Dim fso As Object, f As Object, n As Long, i As Long, j As Long, tmp As String
+    Dim ext As String, pre As String, ok As Boolean
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    pre = GetPrefix()
+    ReDim files(1 To 1)
+    For Each f In fso.GetFolder(folder).Files
+        ext = LCase$(fso.GetExtensionName(f.Name))
+        ok = (ext = "xlsx" Or ext = "xlsm")
+        If ok Then ok = (Left$(f.Name, 2) <> "~$")
+        If ok Then ok = ((f.Attributes And 2) = 0)                                   'keine versteckten Dateien
+        If ok Then ok = (StrComp(Left$(f.Name, Len(pre)), pre, vbTextCompare) <> 0)  'keine konsolidierten Dateien
+        If ok Then ok = (StrComp(f.Name, ThisWorkbook.Name, vbTextCompare) <> 0)     'nicht das Tool selbst
+        If ok Then
+            n = n + 1
+            ReDim Preserve files(1 To n)
+            files(n) = f.Path
+        End If
+    Next f
+    'alphabetisch sortieren
+    For i = 2 To n
+        tmp = files(i)
+        j = i - 1
+        Do While j >= 1
+            If StrComp(files(j), tmp, vbTextCompare) <= 0 Then Exit Do
+            files(j + 1) = files(j)
+            j = j - 1
+        Loop
+        files(j + 1) = tmp
+    Next i
+    ListSourceFiles = n
+End Function
+
+Private Function FolderExists(ByVal p As String) As Boolean
+    FolderExists = CreateObject("Scripting.FileSystemObject").FolderExists(p)
+End Function
+
+Private Function AddSlash(ByVal p As String) As String
+    If Right$(p, 1) <> "\" Then p = p & "\"
+    AddSlash = p
+End Function
+
+Private Function CleanText(ByVal s As String) As String
+    s = Replace(s, vbCr, " ")
+    s = Replace(s, vbLf, " ")
+    s = Replace(s, vbTab, " ")
+    s = Replace(s, Chr$(160), " ")
+    Do While InStr(s, "  ") > 0
+        s = Replace(s, "  ", " ")
+    Loop
+    CleanText = Trim$(s)
+End Function
+
+Private Function NormHeader(ByVal v As Variant) As String
+    If IsError(v) Then
+        NormHeader = "#FEHLER"
+    ElseIf IsEmpty(v) Or IsNull(v) Then
+        NormHeader = ""
+    Else
+        NormHeader = CleanText(CStr(v))
+    End If
+End Function
+
+Private Function SafeFileName(ByVal s As String) As String
+    Dim ch As Variant
+    s = CleanText(s)
+    For Each ch In Array("\", "/", ":", "*", "?", """", "<", ">", "|")
+        s = Replace(s, CStr(ch), "_")
+    Next ch
+    s = Trim$(s)
+    Do While Len(s) > 0 And Right$(s, 1) = "."
+        s = Left$(s, Len(s) - 1)
+    Loop
+    If Len(s) > 80 Then s = Left$(s, 80)
+    Select Case UCase$(s)
+        Case "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", _
+             "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+            s = s & "_"
+    End Select
+    SafeFileName = s
+End Function
+
+Private Function ColLetter(ByVal c As Long) As String
+    Dim s As String
+    Do While c > 0
+        s = Chr$(65 + (c - 1) Mod 26) & s
+        c = (c - 1) \ 26
+    Loop
+    ColLetter = s
+End Function
+
+Private Function NzLong(ByVal v As Variant, ByVal dflt As Long) As Long
+    If IsNumeric(v) And Not IsEmpty(v) Then NzLong = CLng(v) Else NzLong = dflt
+End Function
+
+Private Function MaxL(ByVal a As Long, ByVal b As Long) As Long
+    If a > b Then MaxL = a Else MaxL = b
+End Function
+
+Private Function MinL(ByVal a As Long, ByVal b As Long) As Long
+    If a < b Then MinL = a Else MinL = b
+End Function

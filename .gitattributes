@@ -1,0 +1,5 @@
+# VBA-Module: im Repo als UTF-8 (lesbar auf GitHub), beim Auschecken cp1252 + CRLF,
+# damit der VBA-Editor sie korrekt importiert.
+*.bas working-tree-encoding=cp1252 eol=crlf
+*.xlsx binary
+*.xlsm binary
