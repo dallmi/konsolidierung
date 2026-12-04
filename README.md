@@ -54,7 +54,7 @@ Danach gibt es das Blatt **Steuerung** mit Einstellungen und Buttons:
 **Wenn die Dateien zurück sind**
 
 4. **Schritt 1: Ordner prüfen.** Ordner wählen. Das Ergebnis steht in zwei Blättern:
-   - *Inventar*: eine Zeile pro Datei mit Status OK / WARNUNG / FEHLER und Details, z. B. `Spalte B: "Segment" statt "Kundennummer"`,
+   - *Inventar*: eine Zeile pro Datei mit Status OK / WARNUNG / FEHLER und Details. Mehrere Befunde stehen durch `;` getrennt in einer Zelle, inhaltliche zuerst, der Hinweis auf fehlenden Blattschutz zuletzt, z. B. `Spalte B: "Segment" statt "Kundennummer"; "Letzter Kontakt": 2 Wert(e) mit falschem Typ …; Blattschutz ist nicht (mehr) aktiv`,
    - *Spaltenprofil*: pro Datei und Spalte die Anzahl Text-, Zahl-, Datums-, Fehler- und leerer Werte sowie den erkannten Typ.
 
    | Status | Bedeutung | Konsolidieren |

@@ -503,6 +503,7 @@ Private Function RunCheck(ByVal folder As String) As String
     FinishSheet wsInv, nFiles + 1, 9
     wsInv.Columns("I").ColumnWidth = 100
     wsInv.Columns("I").WrapText = True
+    wsInv.Rows.AutoFit
     FinishSheet wsProf, profRow - 1, 14
     AppRestore
 
@@ -577,13 +578,7 @@ Private Sub CheckSheet(ByVal ws As Worksheet, sNames() As String, sTypes() As St
         End If
     Next c
 
-    '--- 2. Blattschutz noch aktiv?
-    If Len(CStr(Cfg("cfgPasswort"))) > 0 And Not ws.ProtectContents Then
-        Escalate status, "WARNUNG"
-        AddDetail details, "Blattschutz ist nicht (mehr) aktiv"
-    End If
-
-    '--- 3. Daten: Typen, Pflichtfelder, Daten außerhalb des Bereichs
+    '--- 2. Daten: Typen, Pflichtfelder, Daten außerhalb des Bereichs
     ReDim cnt(1 To nCols, 1 To 6)
     ReDim viol(1 To nCols)
     ReDim missReq(1 To nCols)
@@ -637,6 +632,12 @@ Private Sub CheckSheet(ByVal ws As Worksheet, sNames() As String, sTypes() As St
             Escalate status, "WARNUNG"
             AddDetail details, beyond & " Datenzeile(n) unterhalb der freigegebenen " & maxRows & " Zeilen"
         End If
+    End If
+
+    '--- 3. Blattschutz noch aktiv? (zuletzt, damit inhaltliche Befunde vorne stehen)
+    If Len(CStr(Cfg("cfgPasswort"))) > 0 And Not ws.ProtectContents Then
+        Escalate status, "WARNUNG"
+        AddDetail details, "Blattschutz ist nicht (mehr) aktiv"
     End If
 
     '--- 4. Spaltenprofil schreiben
@@ -1291,7 +1292,7 @@ Private Function SevRank(ByVal s As String) As Long
 End Function
 
 Private Sub AddDetail(ByRef details As String, ByVal txt As String)
-    If Len(details) > 0 Then details = details & vbLf
+    If Len(details) > 0 Then details = details & "; "
     details = details & txt
 End Sub
 
