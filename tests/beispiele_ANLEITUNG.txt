@@ -1,0 +1,39 @@
+Konsolidierungs-Tool ausprobieren
+=================================
+
+Alle Namen, Firmen und Kundennummern sind frei erfunden.
+
+Inhalt
+------
+0_Vorlage\Vorlage_Kundenliste.xlsx
+    Leere, ungeschützte Vorlage. Zum Einlesen des Schemas und zum Testen von "Vorlage schützen".
+
+1_Ordner_OK\  (5 Dateien, 42 Zeilen)
+    Alle Dateien korrekt und mit Blattschutz (Passwort: demo).
+    Ergebnis Schritt 1: alles OK. Damit lassen sich Schritt 2 und 3 durchspielen.
+
+2_Ordner_mit_Fehlern\  (6 Dateien)
+    Felix    korrekt                                   -> OK
+    Greta    Text "naechste Woche" in Datumsspalte     -> WARNUNG
+    Hannes   Blattschutz entfernt                      -> WARNUNG (nur wenn ein Passwort eingetragen ist)
+    Ines     Spalte "Segment" umbenannt               -> FEHLER
+    Jonas    zusätzliche Spalte "Notiz"               -> FEHLER
+    Karin    leer                                      -> WARNUNG
+    Wegen der FEHLER sperrt das Tool Schritt 2 für diesen Ordner.
+
+Ablauf
+------
+1. Konsolidierungs-Tool.xlsm öffnen, "Inhalt aktivieren".
+2. Falls noch nicht geschehen: Alt+F8 -> Tool_Einrichten -> Ausführen.
+3. Blatt "Steuerung": bei "Passwort Blattschutz" demo eintragen.
+4. "Schema aus Vorlage einlesen" -> 0_Vorlage\Vorlage_Kundenliste.xlsx
+5. Optional: "Vorlage schützen" -> dieselbe Vorlage (sie wird dabei verändert).
+6. "Schritt 1: Ordner prüfen" -> 2_Ordner_mit_Fehlern  (Inventar ansehen)
+7. "Schritt 1: Ordner prüfen" -> 1_Ordner_OK
+8. "Schritt 2: Ordner konsolidieren" -> erzeugt _KONSOLIDIERT_1_Ordner_OK_<Datum>.xlsx im Ordner.
+9. Diese Datei öffnen, Spalte "Zuteilung Junior Talent" ausfüllen
+   (z.B. "Lena Junior", "Tim Junior", ein paar Zeilen leer lassen), speichern.
+10. "Schritt 3: Nach Junior Talent aufteilen" -> Unterordner mit einer Datei pro Junior Talent.
+
+Neu anfangen: im Repo-Ordner  .\tests\beispiele_erzeugen.ps1 -Force  ausführen.
+Das löscht diesen Ordner samt allen erzeugten Dateien und legt ihn neu an.

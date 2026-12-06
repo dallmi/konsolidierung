@@ -110,6 +110,34 @@ Im Ordner `Testdaten/` liegen **frei erfundene** Dateien:
   - David: Spalten vertauscht, ergibt FEHLER,
   - Eva: leer, ergibt WARNUNG.
 
+### Automatischer Test
+
+`tests/run_test.ps1` spielt alles in einem unsichtbaren Excel durch: Einrichten, Schema einlesen, Vorlage schützen, Schritt 1 bis 3. Meldungsfenster werden automatisch beantwortet, die Datei- und Ordnerauswahl wird durch die Pfade der Testdaten ersetzt. Gearbeitet wird auf einer Kopie der Testdaten in `%TEMP%\konsolidierung_test`. Das Repo bleibt unverändert.
+
+```powershell
+# Excel vorher schließen
+.\tests\run_test.ps1
+```
+
+Das Skript schaltet für die Dauer des Tests „Zugriff auf das VBA-Projektobjektmodell vertrauen“ ein und setzt die Einstellung danach zurück. Nicht abgedeckt sind die echten Dialoge und Buttons sowie Vertraulichkeits-Labels.
+
+### Beispielordner zum Ausprobieren von Hand
+
+`tests/beispiele_erzeugen.ps1` legt unter `Dokumente\Konsolidierung_Ausprobieren` einen Spielordner mit frei erfundenen Daten an. Er liegt außerhalb des Repos, damit die erzeugten Dateien aus Schritt 2 und 3 nicht im Repo landen:
+
+| Ordner | Inhalt | Schritt 1 |
+|---|---|---|
+| `0_Vorlage` | leere, ungeschützte Vorlage | – |
+| `1_Ordner_OK` | 5 Berater, 42 Zeilen, Blattschutz mit Passwort `demo` | alles OK |
+| `2_Ordner_mit_Fehlern` | Text im Datumsfeld, Blattschutz entfernt, Spalte umbenannt, Zusatzspalte, leere Datei | FEHLER |
+
+```powershell
+.\tests\beispiele_erzeugen.ps1          # neu anlegen
+.\tests\beispiele_erzeugen.ps1 -Force   # bestehenden Ordner ersetzen
+```
+
+Die Anleitung liegt als `ANLEITUNG.txt` im Ordner. Wichtig: Im Blatt *Steuerung* das Passwort `demo` eintragen. Ohne Passwort prüft Schritt 1 den Blattschutz nicht.
+
 ## Grenzen und Hinweise
 
 - **Blattschutz ist kein Sicherheitsmerkmal.** Er schützt das Layout vor Versehen, nicht vor Absicht. Genau das prüft Schritt 1 deshalb trotzdem.
