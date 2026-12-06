@@ -28,6 +28,8 @@ Private Const SH_PROF As String = "Spaltenprofil"
 Private Const COL_QUELLE As String = "Quelldatei"
 Private Const NICHT_ZUGETEILT As String = "_NICHT_ZUGETEILT"
 Private Const DEFAULT_PREFIX As String = "_KONSOLIDIERT_"
+Private Const STY_FONT As String = "Arial"
+Private Const OUT_HDR_ROW As Long = 5       'Kopfzeile in erzeugten Dateien sowie Inventar/Spaltenprofil
 
 Private mCalc As Long
 Private mAutoSec As Long
@@ -54,19 +56,24 @@ Public Sub Tool_Einrichten()
     EnsureSheet SH_PROF
 
     '--- Schema-Blatt
-    wsS.Range("A1:D1").Value = Array("Nr", "Spaltenname", "Datentyp", "Pflichtfeld")
-    wsS.Range("A1:D1").Font.Bold = True
-    wsS.Range("A1:D1").Interior.Color = RGB(221, 235, 247)
+    StyleBase wsS
     wsS.Columns("B").NumberFormat = "@"
+    wsS.Range("A1:D1").Value = Array("Nr", "Spaltenname", "Datentyp", "Pflichtfeld")
+    StyleHeaderRow wsS.Range("A1:D1")
+    wsS.Range("A1:B1").HorizontalAlignment = xlLeft
+    wsS.Rows("2:200").RowHeight = 21.75
+    wsS.Range("C2:D200").Interior.Color = RGB(245, 245, 220)
     wsS.Columns("A").ColumnWidth = 6
     wsS.Columns("B").ColumnWidth = 40
     wsS.Columns("C").ColumnWidth = 14
     wsS.Columns("D").ColumnWidth = 12
+    wsS.Columns("E").ColumnWidth = 3
     wsS.Range("H1").Value = "Liste Datentypen"
     wsS.Range("H2:H5").Value = Application.WorksheetFunction.Transpose(Array("Beliebig", "Text", "Zahl", "Datum"))
     wsS.Range("I1").Value = "Liste Ja/Nein"
     wsS.Range("I2:I3").Value = Application.WorksheetFunction.Transpose(Array("Ja", "Nein"))
-    wsS.Range("H1:I5").Font.Color = RGB(128, 128, 128)
+    wsS.Range("H1:I5").Font.Size = 8.5
+    wsS.Range("H1:I5").Font.Color = RGB(153, 153, 153)
     wsS.Columns("H:I").ColumnWidth = 16
     With wsS.Range("C2:C500").Validation
         .Delete
@@ -78,14 +85,20 @@ Public Sub Tool_Einrichten()
     End With
     wsS.Range("F1").Value = "Datentyp: Beliebig/Text = alles erlaubt, Zahl = nur Zahlen, Datum = nur Datumswerte. " & _
                             "Fehlerwerte (#NV, #WERT! ...) werden immer gemeldet."
-    wsS.Range("F1").Font.Italic = True
+    With wsS.Range("F1")
+        .Font.Size = 8
+        .Font.Italic = True
+        .Font.Color = RGB(153, 153, 153)
+    End With
 
     '--- Steuerung
     ws.Cells.Clear
     Do While ws.Shapes.Count > 0
         ws.Shapes(1).Delete
     Loop
-    ws.Columns("A").ColumnWidth = 36
+    ws.Rows.RowHeight = ws.StandardHeight
+    StyleBase ws
+    ws.Columns("A").ColumnWidth = 38
     ws.Columns("B").ColumnWidth = 48
     ws.Columns("C").ColumnWidth = 62
     ws.Columns("D").ColumnWidth = 3
@@ -94,12 +107,15 @@ Public Sub Tool_Einrichten()
     ws.Range("B4,B7:B10,B12,B14,B16:B18").NumberFormat = "@"
     ws.Range("B15").NumberFormat = "dd.mm.yyyy hh:mm:ss"
 
-    ws.Range("A1").Value = "Kundenberater-Dateien: Prüfen, Konsolidieren, Aufteilen"
-    ws.Range("A1").Font.Size = 14
-    ws.Range("A1").Font.Bold = True
+    'Titel + schwarze Akzentlinie
+    ws.Rows(1).RowHeight = 49.5
+    ws.Range("A1").Value = "Konsolidierung"
+    ws.Range("A1").Font.Size = 22
+    ws.Range("A1").Font.Color = RGB(0, 0, 0)
+    ws.Rows(2).RowHeight = 1.5
+    ws.Range("A2:C2").Interior.Color = RGB(0, 0, 0)
 
     ws.Range("A3").Value = "Einstellungen"
-    ws.Range("A3").Font.Bold = True
     SetRow ws, 4, "Blattname in den Dateien", "", "Leer = jeweils das erste Tabellenblatt der Datei"
     SetRow ws, 5, "Kopfzeile (Zeilennummer)", 1, "Zeile mit den Spaltenüberschriften"
     SetRow ws, 6, "Freigegebene Datenzeilen (Vorlage)", 20000, "So viele Zeilen unter der Kopfzeile bleiben beim Blattschutz bearbeitbar"
@@ -111,10 +127,9 @@ Public Sub Tool_Einrichten()
     SetRow ws, 12, "Rangfolge Vertraulichkeit (niedrig bis hoch)", "Public;Internal;Confidential;Strictly Confidential", _
            "Neue Dateien bekommen automatisch das höchste Label der Quelldateien. Namen mit ; getrennt (Teil des Label-Namens genügt)"
     With ws.Range("B4:B12")
-        .Interior.Color = RGB(255, 242, 204)
-        .Borders.LineStyle = xlContinuous
-        .Borders.Color = RGB(191, 191, 191)
+        .Interior.Color = RGB(245, 245, 220)
         .HorizontalAlignment = xlLeft
+        .IndentLevel = 1
     End With
     With ws.Range("B11").Validation
         .Delete
@@ -122,17 +137,16 @@ Public Sub Tool_Einrichten()
     End With
 
     ws.Range("A13").Value = "Status (wird von den Makros geschrieben - nicht ändern)"
-    ws.Range("A13").Font.Bold = True
     SetRow ws, 14, "Zuletzt geprüfter Ordner", "", ""
     SetRow ws, 15, "Prüfzeitpunkt", "", ""
     SetRow ws, 16, "Prüfergebnis", "", "OK / WARNUNG / FEHLER"
     SetRow ws, 17, "Schema bei Prüfung", "", "Interne Kontrolle, ob das Schema seit der Prüfung geändert wurde"
     SetRow ws, 18, "Letzte konsolidierte Datei", "", ""
-    ws.Range("B14:B18").Interior.Color = RGB(242, 242, 242)
+    ws.Range("B14:B18").Font.Color = RGB(102, 102, 102)
     ws.Range("B14:B18").HorizontalAlignment = xlLeft
+    ws.Range("B14:B18").IndentLevel = 1
 
     ws.Range("A20").Value = "So geht's"
-    ws.Range("A20").Font.Bold = True
     ws.Range("A21").Value = "Einmalig: 'Schema aus Vorlage einlesen', dann im Blatt 'Schema' Datentypen und Pflichtfelder prüfen."
     ws.Range("A22").Value = "Einmalig: Passwort eintragen, 'Vorlage schützen', dann die Vorlage an die Kundenberater verteilen."
     ws.Range("A23").Value = "Schritt 1: 'Ordner prüfen' - Ergebnis pro Datei im Blatt 'Inventar', pro Spalte im Blatt 'Spaltenprofil'."
@@ -140,7 +154,16 @@ Public Sub Tool_Einrichten()
     ws.Range("A25").Value = "Danach in der konsolidierten Datei die Zuteilungsspalte ausfüllen und speichern."
     ws.Range("A26").Value = "Schritt 3: 'Nach Junior Talent aufteilen' - eine Datei pro Junior Talent in einem neuen Unterordner."
     ws.Range("B12,C4:C18").WrapText = True
-    ws.Range("A4:C18").VerticalAlignment = xlTop
+    ws.Range("C4:C18").Font.Size = 9
+    ws.Range("C4:C18").Font.Color = RGB(153, 153, 153)
+    For i = 4 To 26
+        ws.Rows(i).AutoFit
+        If ws.Rows(i).RowHeight < 21.75 Then ws.Rows(i).RowHeight = 21.75
+    Next i
+    ws.Rows(19).RowHeight = 14.4
+    StyleSection ws.Range("A3:C3")
+    StyleSection ws.Range("A13:C13")
+    StyleSection ws.Range("A20:C20")
 
     '--- Namen für Einstellungen / Status
     AddName "cfgBlatt", "$B$4"
@@ -437,13 +460,13 @@ Private Function RunCheck(ByVal folder As String) As String
     Set fso = CreateObject("Scripting.FileSystemObject")
     Set wsInv = ThisWorkbook.Worksheets(SH_INV)
     Set wsProf = ThisWorkbook.Worksheets(SH_PROF)
-    PrepareSheet wsInv, Array("Nr", "Datei", "Geändert am", "Tabellenblatt", "Vertraulichkeit", "Spalten", "Datenzeilen", "Status", "Details"), _
+    PrepareSheet wsInv, "Inventar", "Ordner: " & folder & "  ·  geprüft am " & Format$(Now, "dd\.mm\.yyyy hh:nn"), Array("Nr", "Datei", "Geändert am", "Tabellenblatt", "Vertraulichkeit", "Spalten", "Datenzeilen", "Status", "Details"), _
                  Array("B", "D", "E", "H", "I")
-    PrepareSheet wsProf, Array("Datei", "Nr", "Spalte (Soll)", "Spalte (Datei)", "Soll-Typ", "Text", "Zahl", "Datum", _
+    PrepareSheet wsProf, "Spaltenprofil", "Ordner: " & folder & "  ·  geprüft am " & Format$(Now, "dd\.mm\.yyyy hh:nn"), Array("Datei", "Nr", "Spalte (Soll)", "Spalte (Datei)", "Soll-Typ", "Text", "Zahl", "Datum", _
                                "Ja/Nein", "Fehlerwerte", "Leer", "Erkannter Typ", "Typ-Abweichungen", "Pflicht leer"), _
                  Array("A", "C", "D", "E", "L")
     wsInv.Columns("C").NumberFormat = "dd.mm.yyyy hh:mm:ss"
-    profRow = 2
+    profRow = OUT_HDR_ROW + 1
     worst = "OK"
     Set lblCount = CreateObject("Scripting.Dictionary")
 
@@ -488,8 +511,8 @@ Private Function RunCheck(ByVal folder As String) As String
             AddDetail details, "Keine Datenzeilen ausgefüllt"
         End If
 
-        wsInv.Cells(i + 1, 1).Resize(1, 9).Value = Array(i, fName, FileDateTime(files(i)), shName, lblTxt, nHdr, nData, status, details)
-        wsInv.Cells(i + 1, 8).Interior.Color = StatusColor(status)
+        wsInv.Cells(OUT_HDR_ROW + i, 1).Resize(1, 9).Value = Array(i, fName, FileDateTime(files(i)), shName, lblTxt, nHdr, nData, status, details)
+        wsInv.Cells(OUT_HDR_ROW + i, 8).Interior.Color = StatusColor(status)
         lblCount(lblTxt) = lblCount(lblTxt) + 1
         totalRows = totalRows + nData
         Select Case status
@@ -500,11 +523,14 @@ Private Function RunCheck(ByVal folder As String) As String
         Escalate worst, status
     Next i
 
-    FinishSheet wsInv, nFiles + 1, 9
-    wsInv.Columns("I").ColumnWidth = 100
-    wsInv.Columns("I").WrapText = True
-    wsInv.Rows.AutoFit
     FinishSheet wsProf, profRow - 1, 14
+    FinishSheet wsInv, OUT_HDR_ROW + nFiles, 9
+    wsInv.Columns("I").ColumnWidth = 100
+    wsInv.Range(wsInv.Cells(OUT_HDR_ROW + 1, 9), wsInv.Cells(OUT_HDR_ROW + nFiles, 9)).WrapText = True
+    For i = OUT_HDR_ROW + 1 To OUT_HDR_ROW + nFiles
+        wsInv.Rows(i).AutoFit
+        If wsInv.Rows(i).RowHeight < 21.75 Then wsInv.Rows(i).RowHeight = 21.75
+    Next i
     AppRestore
 
     SetCfg "stOrdner", folder
@@ -674,6 +700,7 @@ Public Sub Ordner_Konsolidieren()
     Dim hdrOut() As String, fmtOut() As String, widthOut() As Double, zCol As Long, zName As String
     Dim lblId As String, lblSite As String, lblName As String, lblBits As Long, lblTexts() As String
     Dim bestRank As Long, bestId As String, bestSite As String, bestName As String, bestBits As Long, lblOk As Boolean
+    Dim lblOut As String, hQ As Long
 
     If Not IsSetup() Then Exit Sub
     Set fso = CreateObject("Scripting.FileSystemObject")
@@ -798,34 +825,47 @@ Public Sub Ordner_Konsolidieren()
     Set outWb = Workbooks.Add(xlWBATWorksheet)
     Set outWs = outWb.Worksheets(1)
     outWs.Name = shName
-    WriteTable outWs, hdrOut, fmtOut, widthOut, outArr, total, nCols + 1, "tblKonsolidiert", zCol
+    If Len(bestId) > 0 Then lblOk = ApplyLabel(outWb, bestId, bestSite, bestName, bestBits)
+    If Len(bestId) = 0 Then
+        lblOut = "kein Label"
+    ElseIf lblOk Then
+        lblOut = LabelText(bestId, bestName, bestBits)
+    Else
+        lblOut = LabelText(bestId, bestName, bestBits) & " (bitte manuell setzen)"
+    End If
+    WriteTable outWs, "Konsolidierung – " & fso.GetFileName(folder), _
+               "Stand " & Format$(Now, "dd\.mm\.yyyy hh:nn") & "  ·  " & total & " Zeilen aus " & nFiles & _
+               " Dateien  ·  Vertraulichkeit: " & lblOut, _
+               hdrOut, fmtOut, widthOut, outArr, total, nCols + 1, zCol
 
     'Blatt "Quellen" als Nachweis
     Set wsQ = outWb.Worksheets.Add(After:=outWs)
     If StrComp(shName, "Quellen", vbTextCompare) = 0 Then wsQ.Name = "Quellen (Info)" Else wsQ.Name = "Quellen"
+    StyleBase wsQ
     wsQ.Columns("A").NumberFormat = "@"
     wsQ.Columns("D").NumberFormat = "@"
-    wsQ.Range("A1:D1").Value = Array("Datei", "Geändert am", "Datenzeilen", "Vertraulichkeit")
-    wsQ.Range("A1:D1").Font.Bold = True
+    WriteTitleBlock wsQ, "Quellen", "Konsolidiert am " & Format$(Now, "dd\.mm\.yyyy hh:nn") & "  ·  Ordner: " & folder, 4
+    hQ = OUT_HDR_ROW
+    wsQ.Range(wsQ.Cells(hQ, 1), wsQ.Cells(hQ, 4)).Value = Array("Datei", "Geändert am", "Datenzeilen", "Vertraulichkeit")
     For i = 1 To nFiles
-        wsQ.Cells(i + 1, 1).Value = fso.GetFileName(files(i))
-        wsQ.Cells(i + 1, 2).Value = FileDateTime(files(i))
-        wsQ.Cells(i + 1, 3).Value = fileRows(i)
-        wsQ.Cells(i + 1, 4).Value = lblTexts(i)
+        wsQ.Cells(hQ + i, 1).Value = fso.GetFileName(files(i))
+        wsQ.Cells(hQ + i, 2).Value = FileDateTime(files(i))
+        wsQ.Cells(hQ + i, 3).Value = fileRows(i)
+        wsQ.Cells(hQ + i, 4).Value = lblTexts(i)
     Next i
-    wsQ.Cells(nFiles + 3, 1).Value = "Konsolidiert am"
-    wsQ.Cells(nFiles + 3, 2).Value = Now
-    wsQ.Cells(nFiles + 4, 1).Value = "Ordner"
-    wsQ.Cells(nFiles + 4, 2).NumberFormat = "@"
-    wsQ.Cells(nFiles + 4, 2).Value = folder
-    wsQ.Range("B2:B" & nFiles + 3).NumberFormat = "dd.mm.yyyy hh:mm:ss"
-    wsQ.Columns("A:D").AutoFit
+    wsQ.Range(wsQ.Cells(hQ + 1, 2), wsQ.Cells(hQ + nFiles, 2)).NumberFormat = "dd.mm.yyyy hh:mm"
+    StyleHeaderRow wsQ.Range(wsQ.Cells(hQ, 1), wsQ.Cells(hQ, 4))
+    StyleBodyRows wsQ.Range(wsQ.Cells(hQ + 1, 1), wsQ.Cells(hQ + nFiles, 4))
+    AlignColumns wsQ.Range(wsQ.Cells(hQ + 1, 1), wsQ.Cells(hQ + nFiles, 4))
+    wsQ.Columns("A").ColumnWidth = 42
+    wsQ.Columns("B").ColumnWidth = 18
+    wsQ.Columns("C").ColumnWidth = 12
+    wsQ.Columns("D").ColumnWidth = 34
+    FreezeBelow wsQ, hQ
     outWs.Activate
-    FreezeTop outWb
 
     outPath = fso.BuildPath(folder, GetPrefix() & SafeFileName(fso.GetFileName(folder)) & "_" & _
                                     Format$(Now, "yyyy-mm-dd_hhnnss") & ".xlsx")
-    If Len(bestId) > 0 Then lblOk = ApplyLabel(outWb, bestId, bestSite, bestName, bestBits)
     outWb.SaveAs Filename:=outPath, FileFormat:=xlOpenXMLWorkbook
     AppRestore
 
@@ -880,7 +920,7 @@ Private Function InventoryStillValid(ByVal folder As String, ByRef msg As String
     d.CompareMode = vbTextCompare
     Set wsInv = ThisWorkbook.Worksheets(SH_INV)
     lastR = wsInv.Cells(wsInv.Rows.Count, 2).End(xlUp).Row
-    For i = 2 To lastR
+    For i = OUT_HDR_ROW + 1 To lastR
         d(CStr(wsInv.Cells(i, 2).Value)) = Format$(wsInv.Cells(i, 3).Value, "yyyy-mm-dd hh:nn:ss")
     Next i
 
@@ -916,6 +956,7 @@ Public Sub Nach_Junior_Aufteilen()
     Dim fso As Object, outDir As String, outPath As String, baseName As String, msg As String
     Dim outWb As Workbook, outArr() As Variant, protectOut As Boolean, pw As String
     Dim lblId As String, lblSite As String, lblName As String, lblBits As Long, lblFail As Long
+    Dim hr As Long, lblNote As String, dispName As String
 
     If Not IsSetup() Then Exit Sub
     Set fso = CreateObject("Scripting.FileSystemObject")
@@ -956,27 +997,27 @@ Public Sub Nach_Junior_Aufteilen()
     AppFast
     On Error GoTo Fehler
 
-    '--- einlesen (Kopfzeile in der konsolidierten Datei = Zeile 1)
+    '--- einlesen (Kopfzeile wird gesucht: Zeile 5 bei Titelblock, Zeile 1 bei älteren Dateien)
     Set wb = OpenSource(path, wasOpen)
     Set ws = wb.Worksheets(1)
     ReadLabel wb, lblId, lblSite, lblName, lblBits
-    lastCol = LastHeaderCol(ws, 1)
-    If lastCol = 0 Then Err.Raise vbObjectError + 20, , "Keine Spaltenüberschriften in Zeile 1."
+    hr = FindHeaderRowByName(ws, zName)
+    If hr = 0 Then Err.Raise vbObjectError + 21, , "Die Spalte """ & zName & """ wurde in den ersten 20 Zeilen nicht gefunden."
+    lastCol = LastHeaderCol(ws, hr)
     ReDim hdr(1 To lastCol)
     ReDim fmts(1 To lastCol)
     ReDim widths(1 To lastCol)
     ReDim textCol(1 To lastCol)
     For c = 1 To lastCol
-        hdr(c) = NormHeader(ws.Cells(1, c).Value)
-        fmts(c) = CStr(ws.Cells(2, c).NumberFormat)
+        hdr(c) = NormHeader(ws.Cells(hr, c).Value)
+        fmts(c) = CStr(ws.Cells(hr + 1, c).NumberFormat)
         widths(c) = ws.Columns(c).ColumnWidth
         textCol(c) = (fmts(c) = "@")
         If StrComp(hdr(c), zName, vbTextCompare) = 0 Then zCol = c
     Next c
-    If zCol = 0 Then Err.Raise vbObjectError + 21, , "Die Spalte """ & zName & """ wurde in Zeile 1 nicht gefunden."
     lastRow = LastUsedRow(ws)
-    If lastRow < 2 Then Err.Raise vbObjectError + 22, , "Die Datei enthält keine Datenzeilen."
-    data = ReadBlock(ws.Range(ws.Cells(2, 1), ws.Cells(lastRow, lastCol)))
+    If lastRow <= hr Then Err.Raise vbObjectError + 22, , "Die Datei enthält keine Datenzeilen."
+    data = ReadBlock(ws.Range(ws.Cells(hr + 1, 1), ws.Cells(lastRow, lastCol)))
     CloseSource wb, wasOpen
     Set wb = Nothing
 
@@ -1048,12 +1089,20 @@ Public Sub Nach_Junior_Aufteilen()
 
         Set outWb = Workbooks.Add(xlWBATWorksheet)
         outWb.Worksheets(1).Name = "Kunden"
-        WriteTable outWb.Worksheets(1), hdr, fmts, widths, outArr, n, lastCol, "tblKunden", 0
-        If protectOut Then ProtectOutput outWb.Worksheets(1), n, lastCol, pw
-        FreezeTop outWb
-        If Len(lblId) > 0 Then
-            If Not ApplyLabel(outWb, lblId, lblSite, lblName, lblBits) Then lblFail = lblFail + 1
+        If Len(lblId) = 0 Then
+            lblNote = "kein Label"
+        ElseIf ApplyLabel(outWb, lblId, lblSite, lblName, lblBits) Then
+            lblNote = LabelText(lblId, lblName, lblBits)
+        Else
+            lblFail = lblFail + 1
+            lblNote = LabelText(lblId, lblName, lblBits) & " (bitte manuell setzen)"
         End If
+        If CStr(k) = NICHT_ZUGETEILT Then dispName = "ohne Zuteilung" Else dispName = CStr(k)
+        WriteTable outWb.Worksheets(1), "Kundenzuteilung – " & dispName, _
+                   "Stand " & Format$(Now, "dd\.mm\.yyyy hh:nn") & "  ·  " & n & IIf(n = 1, " Kunde", " Kunden") & _
+                   "  ·  Quelle: " & fso.GetFileName(path) & "  ·  Vertraulichkeit: " & lblNote, _
+                   hdr, fmts, widths, outArr, n, lastCol, 0
+        If protectOut Then ProtectOutput outWb.Worksheets(1), n, lastCol, pw
         outWb.SaveAs Filename:=outPath, FileFormat:=xlOpenXMLWorkbook
         outWb.Close SaveChanges:=False
         Set outWb = Nothing
@@ -1088,75 +1137,217 @@ End Sub
 '  AUSGABE-HILFEN
 '==============================================================================
 
-Private Sub WriteTable(ByVal ws As Worksheet, hdr() As String, fmts() As String, widths() As Double, _
-                       data As Variant, ByVal nRows As Long, ByVal nC As Long, _
-                       ByVal tblName As String, ByVal markCol As Long)
-    Dim c As Long, lo As ListObject, hdrArr() As Variant
+Private Sub WriteTable(ByVal ws As Worksheet, ByVal title As String, ByVal subtitle As String, _
+                       hdr() As String, fmts() As String, widths() As Double, _
+                       data As Variant, ByVal nRows As Long, ByVal nC As Long, ByVal markCol As Long)
+    Dim c As Long, h As Long, hdrArr() As Variant, rngData As Range
+    h = OUT_HDR_ROW
+    StyleBase ws
+    WriteTitleBlock ws, title, subtitle, nC
     ReDim hdrArr(1 To 1, 1 To nC)
     For c = 1 To nC
         hdrArr(1, c) = hdr(c)
-        If widths(c) > 0 Then ws.Columns(c).ColumnWidth = widths(c)
-        ws.Range(ws.Cells(2, c), ws.Cells(nRows + 1, c)).NumberFormat = fmts(c)
+        If widths(c) >= 6 Then ws.Columns(c).ColumnWidth = widths(c) Else ws.Columns(c).ColumnWidth = 14
+        ws.Range(ws.Cells(h + 1, c), ws.Cells(h + nRows, c)).NumberFormat = fmts(c)
     Next c
-    ws.Range(ws.Cells(1, 1), ws.Cells(1, nC)).NumberFormat = "@"
-    ws.Range(ws.Cells(1, 1), ws.Cells(1, nC)).Value = hdrArr
-    ws.Range(ws.Cells(2, 1), ws.Cells(nRows + 1, nC)).Value = data
-    Set lo = ws.ListObjects.Add(xlSrcRange, ws.Range(ws.Cells(1, 1), ws.Cells(nRows + 1, nC)), , xlYes)
-    lo.Name = tblName
-    lo.TableStyle = "TableStyleMedium2"
-    ws.Rows(1).WrapText = True
-    ws.Rows(1).VerticalAlignment = xlTop
-    If markCol > 0 Then lo.ListColumns(markCol).DataBodyRange.Interior.Color = RGB(255, 242, 204)
+    ws.Range(ws.Cells(h, 1), ws.Cells(h, nC)).NumberFormat = "@"
+    ws.Range(ws.Cells(h, 1), ws.Cells(h, nC)).Value = hdrArr
+    Set rngData = ws.Range(ws.Cells(h + 1, 1), ws.Cells(h + nRows, nC))
+    rngData.Value = data
+    StyleHeaderRow ws.Range(ws.Cells(h, 1), ws.Cells(h, nC))
+    StyleBodyRows rngData
+    AlignColumns rngData
+    If markCol > 0 Then ws.Range(ws.Cells(h + 1, markCol), ws.Cells(h + nRows, markCol)).Interior.Color = RGB(245, 245, 220)
+    ws.Range(ws.Cells(h, 1), ws.Cells(h + nRows, nC)).AutoFilter
+    FreezeBelow ws, h
 End Sub
 
 Private Sub ProtectOutput(ByVal ws As Worksheet, ByVal nRows As Long, ByVal nC As Long, ByVal pw As String)
     ws.Cells.Locked = True
-    ws.Range(ws.Cells(2, 1), ws.Cells(nRows + 1, nC)).Locked = False
+    ws.Range(ws.Cells(OUT_HDR_ROW + 1, 1), ws.Cells(OUT_HDR_ROW + nRows, nC)).Locked = False
     ws.Protect Password:=pw, AllowFormattingColumns:=True, AllowFormattingRows:=True, _
                AllowSorting:=True, AllowFiltering:=True
 End Sub
 
-Private Sub FreezeTop(ByVal wb As Workbook)
-    On Error Resume Next
-    With wb.Windows(1)
-        .FreezePanes = False
-        .SplitColumn = 0
-        .SplitRow = 1
-        .FreezePanes = True
-    End With
-End Sub
-
-Private Sub PrepareSheet(ByVal ws As Worksheet, ByVal hdr As Variant, ByVal textCols As Variant)
+Private Sub PrepareSheet(ByVal ws As Worksheet, ByVal title As String, ByVal subtitle As String, _
+                         ByVal hdr As Variant, ByVal textCols As Variant)
     Dim col As Variant, n As Long
     If ws.AutoFilterMode Then ws.AutoFilterMode = False
     ws.Cells.Clear
+    ws.Rows.RowHeight = ws.StandardHeight
+    StyleBase ws
     For Each col In textCols
         ws.Columns(CStr(col)).NumberFormat = "@"
     Next col
     n = UBound(hdr) - LBound(hdr) + 1
-    With ws.Range("A1").Resize(1, n)
-        .Value = hdr
-        .Font.Bold = True
-        .Interior.Color = RGB(221, 235, 247)
-    End With
+    WriteTitleBlock ws, title, subtitle, n
+    ws.Cells(OUT_HDR_ROW, 1).Resize(1, n).Value = hdr
 End Sub
 
 Private Sub FinishSheet(ByVal ws As Worksheet, ByVal lastRow As Long, ByVal nC As Long)
-    If lastRow < 2 Then lastRow = 2
-    ws.Range(ws.Cells(1, 1), ws.Cells(lastRow, nC)).AutoFilter
-    ws.Range(ws.Cells(1, 1), ws.Cells(lastRow, nC)).VerticalAlignment = xlTop
-    ws.Columns(1).Resize(, nC).AutoFit
-    Dim c As Long
+    Dim c As Long, h As Long
+    h = OUT_HDR_ROW
+    If lastRow < h + 1 Then lastRow = h + 1
+    StyleHeaderRow ws.Range(ws.Cells(h, 1), ws.Cells(h, nC))
+    StyleBodyRows ws.Range(ws.Cells(h + 1, 1), ws.Cells(lastRow, nC))
+    AlignColumns ws.Range(ws.Cells(h + 1, 1), ws.Cells(lastRow, nC))
+    ws.Range(ws.Cells(h, 1), ws.Cells(lastRow, nC)).AutoFilter
+    ws.Range(ws.Cells(h, 1), ws.Cells(lastRow, nC)).Columns.AutoFit
     For c = 1 To nC
         If ws.Columns(c).ColumnWidth > 45 Then ws.Columns(c).ColumnWidth = 45
+        If ws.Columns(c).ColumnWidth < 8 Then ws.Columns(c).ColumnWidth = 8
     Next c
+    FreezeBelow ws, h
+End Sub
+
+'==============================================================================
+'  STIL: minimalistisch - Arial, Graustufen, keine Gitternetzlinien,
+'  Titel 22 pt mit schwarzer Akzentlinie, Köpfe 8,5 pt fett, Daten 9,5 pt #333333,
+'  Eingabefelder beige #F5F5DC
+'==============================================================================
+
+Private Sub StyleBase(ByVal ws As Worksheet)
+    With ws.Cells
+        .Font.Name = STY_FONT
+        .Font.Size = 9.5
+        .Font.Color = RGB(51, 51, 51)
+        .VerticalAlignment = xlCenter
+    End With
+    HideGridlines ws
+End Sub
+
+Private Sub HideGridlines(ByVal ws As Worksheet)
+    Dim w As Object
+    On Error Resume Next
+    Set w = ws.Parent.Windows(1)
+    w.SheetViews(ws.Name).DisplayGridlines = False
+    If Err.Number <> 0 Then
+        Err.Clear
+        ws.Parent.Activate
+        ws.Activate
+        ActiveWindow.DisplayGridlines = False
+    End If
+End Sub
+
+Private Sub WriteTitleBlock(ByVal ws As Worksheet, ByVal title As String, ByVal subtitle As String, ByVal nC As Long)
+    If nC < 1 Then nC = 1
+    ws.Range("A1:A3").NumberFormat = "@"
+    ws.Rows(1).RowHeight = 49.5
+    ws.Rows(2).RowHeight = 1.5
+    ws.Rows(3).RowHeight = 21.75
+    ws.Rows(4).RowHeight = 14.4
+    With ws.Range("A1")
+        .Value = title
+        .Font.Size = 22
+        .Font.Bold = False
+        .Font.Color = RGB(0, 0, 0)
+        .WrapText = False
+    End With
+    ws.Range(ws.Cells(2, 1), ws.Cells(2, nC)).Interior.Color = RGB(0, 0, 0)
+    With ws.Range("A3")
+        .Value = subtitle
+        .Font.Size = 9
+        .Font.Color = RGB(102, 102, 102)
+        .WrapText = False
+    End With
+End Sub
+
+Private Sub StyleHeaderRow(ByVal rng As Range)
+    With rng
+        .Font.Name = STY_FONT
+        .Font.Size = 8.5
+        .Font.Bold = True
+        .Font.Color = RGB(0, 0, 0)
+        .HorizontalAlignment = xlCenter
+        .VerticalAlignment = xlCenter
+        .WrapText = True
+        .Interior.Pattern = xlNone
+        With .Borders(xlEdgeBottom)
+            .LineStyle = xlContinuous
+            .Weight = xlThin
+            .Color = RGB(0, 0, 0)
+        End With
+    End With
+    rng.EntireRow.RowHeight = 25.5
+End Sub
+
+Private Sub StyleBodyRows(ByVal rng As Range)
+    With rng
+        .Font.Name = STY_FONT
+        .Font.Size = 9.5
+        .Font.Bold = False
+        .Font.Color = RGB(51, 51, 51)
+        .VerticalAlignment = xlCenter
+        If .Rows.Count > 1 Then
+            With .Borders(xlInsideHorizontal)
+                .LineStyle = xlContinuous
+                .Weight = xlThin
+                .Color = RGB(224, 224, 224)
+            End With
+        End If
+        With .Borders(xlEdgeBottom)
+            .LineStyle = xlContinuous
+            .Weight = xlThin
+            .Color = RGB(224, 224, 224)
+        End With
+    End With
+    rng.EntireRow.RowHeight = 21.75
+End Sub
+
+'Text links, Zahlen/Datum rechts - jeweils mit kleinem Innenabstand (erste gefüllte Zelle entscheidet)
+Private Sub AlignColumns(ByVal rng As Range)
+    Dim v As Variant, c As Long, r As Long, k As String, nSample As Long
+    nSample = rng.Rows.Count
+    If nSample > 200 Then nSample = 200
+    v = ReadBlock(rng.Resize(nSample))
+    For c = 1 To UBound(v, 2)
+        k = "leer"
+        For r = 1 To UBound(v, 1)
+            k = ValueKind(v(r, c))
+            If k <> "leer" Then Exit For
+        Next r
+        With rng.Columns(c)
+            If k = "zahl" Or k = "datum" Then .HorizontalAlignment = xlRight Else .HorizontalAlignment = xlLeft
+            .IndentLevel = 1
+        End With
+    Next c
+End Sub
+
+Private Sub StyleSection(ByVal rng As Range)
+    With rng
+        .Font.Size = 8.5
+        .Font.Bold = True
+        .Font.Color = RGB(0, 0, 0)
+        .HorizontalAlignment = xlLeft
+        .VerticalAlignment = xlBottom
+        With .Borders(xlEdgeBottom)
+            .LineStyle = xlContinuous
+            .Weight = xlThin
+            .Color = RGB(0, 0, 0)
+        End With
+    End With
+    rng.EntireRow.RowHeight = 25.5
+End Sub
+
+Private Sub FreezeBelow(ByVal ws As Worksheet, ByVal h As Long)
+    On Error Resume Next
+    ws.Parent.Activate
+    ws.Activate
+    With ActiveWindow
+        .FreezePanes = False
+        .ScrollRow = 1
+        .ScrollColumn = 1
+        .SplitColumn = 0
+        .SplitRow = h
+        .FreezePanes = True
+    End With
 End Sub
 
 Private Function StatusColor(ByVal status As String) As Long
     Select Case status
-        Case "OK": StatusColor = RGB(198, 239, 206)
-        Case "WARNUNG": StatusColor = RGB(255, 235, 156)
-        Case Else: StatusColor = RGB(255, 199, 206)
+        Case "OK": StatusColor = RGB(226, 239, 218)
+        Case "WARNUNG": StatusColor = RGB(255, 242, 204)
+        Case Else: StatusColor = RGB(248, 215, 218)
     End Select
 End Function
 
@@ -1437,6 +1628,19 @@ Private Function LastHeaderCol(ByVal ws As Worksheet, ByVal hr As Long) As Long
     LastHeaderCol = c
 End Function
 
+Private Function FindHeaderRowByName(ByVal ws As Worksheet, ByVal nm As String) As Long
+    Dim r As Long, lc As Long
+    For r = 1 To 20
+        lc = LastHeaderCol(ws, r)
+        If lc > 0 Then
+            If FindHeaderCol(ws, r, lc, nm) > 0 Then
+                FindHeaderRowByName = r
+                Exit Function
+            End If
+        End If
+    Next r
+End Function
+
 Private Function FindHeaderCol(ByVal ws As Worksheet, ByVal hr As Long, ByVal lastCol As Long, ByVal nm As String) As Long
     Dim c As Long
     nm = CleanText(nm)
@@ -1481,10 +1685,33 @@ Private Sub SetRow(ByVal ws As Worksheet, ByVal r As Long, ByVal lbl As String, 
 End Sub
 
 Private Sub AddButton(ByVal ws As Worksheet, ByVal topPos As Double, ByVal cap As String, ByVal macroName As String)
-    Dim b As Object
-    Set b = ws.Buttons.Add(ws.Columns("E").Left, topPos, 290, 30)
-    b.OnAction = macroName
-    b.Caption = cap
+    Dim shp As Shape
+    Set shp = ws.Shapes.AddShape(msoShapeRectangle, ws.Columns("E").Left, topPos, 290, 30)
+    With shp
+        .Name = "btn_" & macroName
+        .OnAction = macroName
+        .Placement = xlFreeFloating
+        .Fill.Visible = msoTrue
+        .Fill.Solid
+        .Fill.ForeColor.RGB = RGB(255, 255, 255)
+        .Line.Visible = msoTrue
+        .Line.ForeColor.RGB = RGB(0, 0, 0)
+        .Line.Weight = 0.75
+        .Shadow.Visible = msoFalse
+        With .TextFrame2
+            .VerticalAnchor = msoAnchorMiddle
+            .MarginLeft = 12
+            .WordWrap = msoFalse
+            With .TextRange
+                .Text = cap
+                .Font.Name = STY_FONT
+                .Font.Size = 9.5
+                .Font.Bold = msoFalse
+                .Font.Fill.ForeColor.RGB = RGB(51, 51, 51)
+                .ParagraphFormat.Alignment = msoAlignLeft
+            End With
+        End With
+    End With
 End Sub
 
 Private Sub AddName(ByVal nm As String, ByVal addr As String)

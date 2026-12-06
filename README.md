@@ -68,11 +68,25 @@ Danach gibt es das Blatt **Steuerung** mit Einstellungen und Buttons:
    - leere Zeilen werden übersprungen,
    - die Spalte **Quelldatei** zeigt, aus welcher Berater-Datei eine Zeile stammt,
    - das Blatt *Quellen* dient als Nachweis: welche Dateien, mit welchem Stand, wie viele Zeilen.
-6. In der konsolidierten Datei die (gelb markierte) Spalte **Zuteilung Junior Talent** ausfüllen und speichern.
+6. In der konsolidierten Datei die (beige markierte) Spalte **Zuteilung Junior Talent** ausfüllen und speichern.
 7. **Schritt 3: Nach Junior Talent aufteilen.** Ergebnis:
    - Unterordner `Aufteilung_Junior_Talents_<Datum_Uhrzeit>` mit einer Datei pro Junior Talent, z. B. `Anna Muster.xlsx`,
    - Zeilen ohne Zuteilung landen nach Rückfrage in `_NICHT_ZUGETEILT.xlsx`,
    - Groß- und Kleinschreibung und doppelte Leerzeichen spielen keine Rolle. Unterschiedliche Schreibweisen wie „Anna M.“ und „Anna Muster“ ergeben aber zwei Dateien. Tipp: In der konsolidierten Datei für die Zuteilungsspalte eine Dropdown-Liste der Junior Talents anlegen.
+
+## Gestaltung
+
+Alle Blätter des Tools und alle erzeugten Dateien haben ein einheitliches, schlichtes Design:
+
+- Arial, Graustufen, keine Gitternetzlinien, keine bunten Tabellenformate.
+- Titel in 22 pt mit feiner schwarzer Linie darunter. Darunter eine graue Stand-Zeile, in den erzeugten Dateien mit Datum, Anzahl Zeilen und Vertraulichkeit.
+- Spaltenköpfe klein und fett mit dünner Linie. Datenzeilen in Dunkelgrau mit großzügigem Zeilenabstand und hellgrauen Trennlinien.
+- Eingabefelder beige: die Einstellungen im Tool und die Zuteilungsspalte in der konsolidierten Datei.
+- Status OK / WARNUNG / FEHLER im Inventar als dezente Farbmarkierung.
+
+`Tool_Einrichten` formatiert die Blätter *Steuerung* und *Schema* samt Buttons direkt in diesem Stil. *Inventar* und *Spaltenprofil* werden bei jeder Prüfung neu in diesem Stil aufgebaut.
+
+In den erzeugten Dateien steht die Kopfzeile in **Zeile 5**, weil oben der Titelblock sitzt. Schritt 3 findet die Kopfzeile automatisch.
 
 ## Vertraulichkeits-Labels (Sensitivity Labels)
 
