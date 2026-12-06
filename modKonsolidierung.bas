@@ -432,13 +432,15 @@ End Sub
 Private Function RunCheck(ByVal folder As String) As String
     Dim files() As String, nFiles As Long, i As Long
     Dim sNames() As String, sTypes() As String, sReq() As Boolean, nCols As Long
-    Dim wsInv As Worksheet, wsProf As Worksheet, profRow As Long
+    Dim wsInv As Worksheet, wsProf As Worksheet, profSub As String
     Dim wb As Workbook, ws As Worksheet, wasOpen As Boolean
     Dim status As String, details As String, nData As Long, nHdr As Long, errMsg As String
     Dim worst As String, cntOk As Long, cntWarn As Long, cntErr As Long, totalRows As Long
     Dim fso As Object, fName As String, shName As String, msg As String
     Dim lblId As String, lblSite As String, lblName As String, lblBits As Long, lblTxt As String
     Dim lblCount As Object, lk As Variant
+    Dim matRows As Collection, detRows As Collection, mTxt() As String, mSt() As String
+    Dim notes As String, notesSt As String
 
     nFiles = ListSourceFiles(folder, files)
     If nFiles = 0 Then
@@ -462,11 +464,10 @@ Private Function RunCheck(ByVal folder As String) As String
     Set wsProf = ThisWorkbook.Worksheets(SH_PROF)
     PrepareSheet wsInv, "Inventar", "Ordner: " & folder & "  ·  geprüft am " & Format$(Now, "dd\.mm\.yyyy hh:nn"), Array("Nr", "Datei", "Geändert am", "Tabellenblatt", "Vertraulichkeit", "Spalten", "Datenzeilen", "Status", "Details"), _
                  Array("B", "D", "E", "H", "I")
-    PrepareSheet wsProf, "Spaltenprofil", "Ordner: " & folder & "  ·  geprüft am " & Format$(Now, "dd\.mm\.yyyy hh:nn"), Array("Datei", "Nr", "Spalte (Soll)", "Spalte (Datei)", "Soll-Typ", "Text", "Zahl", "Datum", _
-                               "Ja/Nein", "Fehlerwerte", "Leer", "Erkannter Typ", "Typ-Abweichungen", "Pflicht leer"), _
-                 Array("A", "C", "D", "E", "L")
+    profSub = "Ordner: " & folder & "  ·  geprüft am " & Format$(Now, "dd\.mm\.yyyy hh:nn")
     wsInv.Columns("C").NumberFormat = "dd.mm.yyyy hh:mm:ss"
-    profRow = OUT_HDR_ROW + 1
+    Set matRows = New Collection
+    Set detRows = New Collection
     worst = "OK"
     Set lblCount = CreateObject("Scripting.Dictionary")
 
@@ -480,6 +481,9 @@ Private Function RunCheck(ByVal folder As String) As String
         fName = fso.GetFileName(files(i))
         Application.StatusBar = "Schritt 1 - prüfe Datei " & i & " von " & nFiles & ": " & fName
         status = "OK": details = "": nData = 0: nHdr = 0: shName = "": lblTxt = "?"
+        notes = "": notesSt = ""
+        ReDim mTxt(1 To nCols)
+        ReDim mSt(1 To nCols)
         Set wb = Nothing: Set ws = Nothing
 
         On Error Resume Next
@@ -491,6 +495,7 @@ Private Function RunCheck(ByVal folder As String) As String
         If wb Is Nothing Then
             Escalate status, "FEHLER"
             AddDetail details, "Datei lässt sich nicht öffnen (evtl. verschlüsseltes Label ohne Berechtigung): " & errMsg
+            AddNote notes, notesSt, "FEHLER", "Datei lässt sich nicht öffnen"
         Else
             ReadLabel wb, lblId, lblSite, lblName, lblBits
             lblTxt = LabelText(lblId, lblName, lblBits)
@@ -498,9 +503,11 @@ Private Function RunCheck(ByVal folder As String) As String
             If ws Is Nothing Then
                 Escalate status, "FEHLER"
                 AddDetail details, "Tabellenblatt '" & CStr(Cfg("cfgBlatt")) & "' fehlt"
+                AddNote notes, notesSt, "FEHLER", "Tabellenblatt '" & CStr(Cfg("cfgBlatt")) & "' fehlt"
             Else
                 shName = ws.Name
-                CheckSheet ws, sNames, sTypes, sReq, nCols, status, details, nData, nHdr, wsProf, profRow, fName
+                CheckSheet ws, sNames, sTypes, sReq, nCols, status, details, nData, nHdr, fName, _
+                           mTxt, mSt, notes, notesSt, detRows
             End If
             CloseSource wb, wasOpen
             Set wb = Nothing
@@ -509,7 +516,9 @@ Private Function RunCheck(ByVal folder As String) As String
         If status <> "FEHLER" And nData = 0 Then
             Escalate status, "WARNUNG"
             AddDetail details, "Keine Datenzeilen ausgefüllt"
+            AddNote notes, notesSt, "WARNUNG", "Keine Datenzeilen ausgefüllt"
         End If
+        matRows.Add Array(fName, status, mTxt, mSt, notes, notesSt)
 
         wsInv.Cells(OUT_HDR_ROW + i, 1).Resize(1, 9).Value = Array(i, fName, FileDateTime(files(i)), shName, lblTxt, nHdr, nData, status, details)
         wsInv.Cells(OUT_HDR_ROW + i, 8).Interior.Color = StatusColor(status)
@@ -523,7 +532,8 @@ Private Function RunCheck(ByVal folder As String) As String
         Escalate worst, status
     Next i
 
-    FinishSheet wsProf, profRow - 1, 14
+    Application.StatusBar = "Schritt 1 - schreibe Spaltenprofil ..."
+    BuildProfileSheet wsProf, profSub, sNames, nCols, matRows, detRows
     FinishSheet wsInv, OUT_HDR_ROW + nFiles, 9
     wsInv.Columns("I").ColumnWidth = 100
     wsInv.Range(wsInv.Cells(OUT_HDR_ROW + 1, 9), wsInv.Cells(OUT_HDR_ROW + nFiles, 9)).WrapText = True
@@ -551,10 +561,10 @@ Private Function RunCheck(ByVal folder As String) As String
             msg = msg & "Alle Dateien haben dasselbe Schema. Schritt 2 (Konsolidieren) ist freigegeben."
         Case "WARNUNG"
             msg = msg & "Die Spaltenstruktur ist überall gleich, es gibt aber Hinweise " & _
-                        "(Datentypen, Pflichtfelder, leere Dateien) - siehe Blatt 'Inventar'." & vbLf & _
+                        "(Datentypen, Pflichtfelder, leere Dateien) - siehe Blätter 'Inventar' und 'Spaltenprofil'." & vbLf & _
                         "Konsolidieren ist nach Rückfrage möglich."
         Case Else
-            msg = msg & "Mindestens eine Datei weicht vom Schema ab - siehe Blatt 'Inventar'." & vbLf & _
+            msg = msg & "Mindestens eine Datei weicht vom Schema ab - siehe Blätter 'Inventar' und 'Spaltenprofil'." & vbLf & _
                         "Konsolidieren ist gesperrt, bis alle Fehler behoben sind."
     End Select
     MsgBox msg, IIf(worst = "FEHLER", vbExclamation, vbInformation), "Schritt 1: Prüfung"
@@ -571,35 +581,47 @@ End Function
 
 Private Sub CheckSheet(ByVal ws As Worksheet, sNames() As String, sTypes() As String, sReq() As Boolean, _
                        ByVal nCols As Long, ByRef status As String, ByRef details As String, _
-                       ByRef nData As Long, ByRef nHdr As Long, ByVal wsProf As Worksheet, _
-                       ByRef profRow As Long, ByVal fName As String)
+                       ByRef nData As Long, ByRef nHdr As Long, ByVal fName As String, _
+                       mTxt() As String, mSt() As String, ByRef notes As String, ByRef notesSt As String, _
+                       ByVal detRows As Collection)
+    'mTxt/mSt: Kurztext und Status pro Soll-Spalte (Matrix im Spaltenprofil)
+    'notes/notesSt: Befunde, die keiner Soll-Spalte zugeordnet sind
+    'detRows: eine Detailzeile pro Spalte (Soll-Spalten und zusätzliche Spalten)
     Dim hr As Long, c As Long, r As Long, maxC As Long, h As String, k As Long
     Dim lastRow As Long, lastCol As Long, arr As Variant, maxRows As Long, beyond As Long
     Dim cnt() As Long, viol() As Long, missReq() As Long, ex() As String, exReq() As String
-    Dim hdrFound() As String, prof() As Variant
+    Dim hdrFound() As String, dTxt() As String, d() As Variant, txt As String
 
     hr = HeaderRow()
     nHdr = LastHeaderCol(ws, hr)
     maxC = MaxL(nHdr, nCols)
     ReDim hdrFound(1 To maxC)
+    ReDim dTxt(1 To nCols)
 
     '--- 1. Struktur: Anzahl, Namen und Reihenfolge der Spalten
     If nHdr <> nCols Then
         Escalate status, "FEHLER"
         AddDetail details, "Spaltenanzahl " & nHdr & " statt " & nCols
+        AddNote notes, notesSt, "FEHLER", "Spaltenanzahl " & nHdr & " statt " & nCols
     End If
     For c = 1 To maxC
         h = NormHeader(ws.Cells(hr, c).Value)
         hdrFound(c) = h
         If c > nCols Then
             Escalate status, "FEHLER"
-            AddDetail details, "Zusätzliche Spalte " & ColLetter(c) & ": """ & h & """"
+            txt = "Zusätzliche Spalte " & ColLetter(c) & ": """ & h & """"
+            AddDetail details, txt
+            AddNote notes, notesSt, "FEHLER", txt
         ElseIf StrComp(h, sNames(c), vbTextCompare) <> 0 Then
             Escalate status, "FEHLER"
             If Len(h) = 0 Then
                 AddDetail details, "Spalte " & ColLetter(c) & " fehlt/leer, erwartet: """ & sNames(c) & """"
+                AddColFinding mTxt, mSt, dTxt, c, "FEHLER", "Spalte fehlt", _
+                              "Spalte " & ColLetter(c) & " fehlt oder hat keine Überschrift"
             Else
                 AddDetail details, "Spalte " & ColLetter(c) & ": """ & h & """ statt """ & sNames(c) & """"
+                AddColFinding mTxt, mSt, dTxt, c, "FEHLER", "heißt """ & h & """", _
+                              "Spalte " & ColLetter(c) & " heißt """ & h & """ statt """ & sNames(c) & """"
             End If
         End If
     Next c
@@ -617,7 +639,9 @@ Private Sub CheckSheet(ByVal ws As Worksheet, sNames() As String, sTypes() As St
         If lastCol > nCols Then
             If Application.WorksheetFunction.CountA(ws.Range(ws.Cells(hr + 1, nCols + 1), ws.Cells(lastRow, lastCol))) > 0 Then
                 Escalate status, "FEHLER"
-                AddDetail details, "Daten rechts neben der letzten Spalte (bis Spalte " & ColLetter(lastCol) & ")"
+                txt = "Daten rechts neben der letzten Spalte (bis Spalte " & ColLetter(lastCol) & ")"
+                AddDetail details, txt
+                AddNote notes, notesSt, "FEHLER", txt
             End If
         End If
 
@@ -648,15 +672,24 @@ Private Sub CheckSheet(ByVal ws As Worksheet, sNames() As String, sTypes() As St
                 Escalate status, "WARNUNG"
                 AddDetail details, """" & sNames(c) & """: " & viol(c) & " Wert(e) mit falschem Typ oder Fehlerwert " & _
                                    "(Soll: " & StrConv(sTypes(c), vbProperCase) & "), z.B. " & ex(c)
+                AddColFinding mTxt, mSt, dTxt, c, "WARNUNG", _
+                              viol(c) & "x falscher Typ: " & ex(c) & IIf(viol(c) > 3, ", ...", ""), _
+                              viol(c) & " Wert(e) mit falschem Typ oder Fehlerwert (Soll: " & _
+                              StrConv(sTypes(c), vbProperCase) & "), z.B. " & ex(c)
             End If
             If missReq(c) > 0 Then
                 Escalate status, "WARNUNG"
                 AddDetail details, """" & sNames(c) & """: Pflichtfeld in " & missReq(c) & " Zeile(n) leer, z.B. " & exReq(c)
+                AddColFinding mTxt, mSt, dTxt, c, "WARNUNG", _
+                              missReq(c) & "x leer (Pflicht): " & exReq(c) & IIf(missReq(c) > 3, ", ...", ""), _
+                              "Pflichtfeld in " & missReq(c) & " Zeile(n) leer, z.B. " & exReq(c)
             End If
         Next c
         If beyond > 0 Then
             Escalate status, "WARNUNG"
-            AddDetail details, beyond & " Datenzeile(n) unterhalb der freigegebenen " & maxRows & " Zeilen"
+            txt = beyond & " Datenzeile(n) unterhalb der freigegebenen " & maxRows & " Zeilen"
+            AddDetail details, txt
+            AddNote notes, notesSt, "WARNUNG", txt
         End If
     End If
 
@@ -664,25 +697,162 @@ Private Sub CheckSheet(ByVal ws As Worksheet, sNames() As String, sTypes() As St
     If Len(CStr(Cfg("cfgPasswort"))) > 0 And Not ws.ProtectContents Then
         Escalate status, "WARNUNG"
         AddDetail details, "Blattschutz ist nicht (mehr) aktiv"
+        AddNote notes, notesSt, "WARNUNG", "Blattschutz ist nicht (mehr) aktiv"
     End If
 
-    '--- 4. Spaltenprofil schreiben
-    ReDim prof(1 To nCols, 1 To 14)
-    For c = 1 To nCols
-        prof(c, 1) = fName
-        prof(c, 2) = c
-        prof(c, 3) = sNames(c)
-        prof(c, 4) = hdrFound(c)
-        prof(c, 5) = StrConv(sTypes(c), vbProperCase)
-        For k = 1 To 6
-            prof(c, 5 + k) = cnt(c, k)
-        Next k
-        prof(c, 12) = DominantKind(cnt, c)
-        prof(c, 13) = viol(c)
-        prof(c, 14) = missReq(c)
+    '--- 4. Detailzeilen fürs Spaltenprofil
+    For c = 1 To maxC
+        ReDim d(1 To 14)
+        d(1) = fName
+        d(2) = c
+        d(4) = hdrFound(c)
+        If c <= nCols Then
+            d(3) = sNames(c)
+            If Len(mSt(c)) = 0 Then d(5) = "OK" Else d(5) = mSt(c)
+            d(6) = dTxt(c)
+            d(7) = StrConv(sTypes(c), vbProperCase)
+            d(8) = DominantKind(cnt, c)
+            For k = 1 To 6
+                d(8 + k) = cnt(c, k)
+            Next k
+        Else
+            d(3) = "(keine)"
+            d(5) = "FEHLER"
+            d(6) = "Zusätzliche Spalte " & ColLetter(c) & ", nicht in der Vorlage"
+        End If
+        detRows.Add d
     Next c
-    wsProf.Cells(profRow, 1).Resize(nCols, 14).Value = prof
-    profRow = profRow + nCols
+End Sub
+
+Private Sub AddColFinding(mTxt() As String, mSt() As String, dTxt() As String, ByVal c As Long, _
+                          ByVal sev As String, ByVal shortTxt As String, ByVal longTxt As String)
+    If Len(mTxt(c)) > 0 Then mTxt(c) = mTxt(c) & vbLf
+    mTxt(c) = mTxt(c) & shortTxt
+    AddDetail dTxt(c), longTxt
+    Escalate mSt(c), sev
+End Sub
+
+Private Sub AddNote(ByRef notes As String, ByRef notesSt As String, ByVal sev As String, ByVal txt As String)
+    If Len(notes) > 0 Then notes = notes & vbLf
+    notes = notes & txt
+    Escalate notesSt, sev
+End Sub
+
+'Blatt "Spaltenprofil": oben Matrix Datei x Spalte (nur Probleme, farbig), darunter Details pro Spalte
+Private Sub BuildProfileSheet(ByVal ws As Worksheet, ByVal subtitle As String, sNames() As String, _
+                              ByVal nCols As Long, ByVal matRows As Collection, ByVal detRows As Collection)
+    Const DET_COLS As Long = 14
+    Dim mC As Long, nC As Long, nM As Long, nD As Long, i As Long, c As Long, h As Long
+    Dim dSec As Long, dHdr As Long, arr() As Variant, it As Variant, txts As Variant, sts As Variant
+    Dim rng As Range
+
+    h = OUT_HDR_ROW
+    mC = nCols + 3                  'Datei | Status | Soll-Spalten ... | Weitere Befunde
+    nC = MaxL(mC, DET_COLS)
+    nM = matRows.Count
+    nD = detRows.Count
+
+    If ws.AutoFilterMode Then ws.AutoFilterMode = False
+    ws.Cells.Clear
+    ws.Rows.RowHeight = ws.StandardHeight
+    StyleBase ws
+    WriteTitleBlock ws, "Spaltenprofil", subtitle, nC
+    With ws.Range("A4")
+        .Value = "Übersicht: eine Zeile pro Datei, eine Spalte pro Spalte der Vorlage. Leere Zelle = in Ordnung. Details pro Spalte weiter unten."
+        .Font.Size = 8.5
+        .Font.Color = RGB(102, 102, 102)
+        .WrapText = False
+    End With
+
+    '--- Matrix
+    ReDim arr(1 To 1, 1 To mC)
+    arr(1, 1) = "Datei": arr(1, 2) = "Status": arr(1, mC) = "Weitere Befunde"
+    For c = 1 To nCols
+        arr(1, c + 2) = sNames(c)
+    Next c
+    ws.Range(ws.Cells(h, 1), ws.Cells(h + MaxL(nM, 1), mC)).NumberFormat = "@"
+    ws.Cells(h, 1).Resize(1, mC).Value = arr
+    StyleHeaderRow ws.Range(ws.Cells(h, 1), ws.Cells(h, mC))
+
+    If nM > 0 Then
+        ReDim arr(1 To nM, 1 To mC)
+        For i = 1 To nM
+            it = matRows(i)
+            txts = it(2)
+            arr(i, 1) = it(0)
+            arr(i, 2) = it(1)
+            For c = 1 To nCols
+                arr(i, c + 2) = txts(c)
+            Next c
+            arr(i, mC) = it(4)
+        Next i
+        Set rng = ws.Range(ws.Cells(h + 1, 1), ws.Cells(h + nM, mC))
+        rng.Value = arr
+        StyleBodyRows rng
+        rng.HorizontalAlignment = xlLeft
+        rng.IndentLevel = 1
+        ws.Range(ws.Cells(h + 1, 3), ws.Cells(h + nM, mC)).WrapText = True
+        For i = 1 To nM
+            it = matRows(i)
+            sts = it(3)
+            ws.Cells(h + i, 2).Interior.Color = StatusColor(CStr(it(1)))
+            For c = 1 To nCols
+                If Len(sts(c)) > 0 Then ws.Cells(h + i, c + 2).Interior.Color = StatusColor(sts(c))
+            Next c
+            If Len(it(5)) > 0 Then ws.Cells(h + i, mC).Interior.Color = StatusColor(CStr(it(5)))
+        Next i
+    End If
+
+    '--- Details pro Spalte
+    dSec = h + MaxL(nM, 1) + 2
+    dHdr = dSec + 1
+    ws.Cells(dSec, 1).Value = "Details pro Spalte"
+    StyleSection ws.Range(ws.Cells(dSec, 1), ws.Cells(dSec, DET_COLS))
+    ws.Cells(dHdr, 1).Resize(1, DET_COLS).Value = Array("Datei", "Nr", "Spalte (Soll)", "Spalte (Datei)", "Status", "Befund", _
+                                                        "Soll-Typ", "Erkannter Typ", "Text", "Zahl", "Datum", "Ja/Nein", "Fehlerwerte", "Leer")
+    StyleHeaderRow ws.Range(ws.Cells(dHdr, 1), ws.Cells(dHdr, DET_COLS))
+    If nD > 0 Then
+        ReDim arr(1 To nD, 1 To DET_COLS)
+        For i = 1 To nD
+            it = detRows(i)
+            For c = 1 To DET_COLS
+                arr(i, c) = it(c)
+            Next c
+        Next i
+        ws.Range(ws.Cells(dHdr + 1, 1), ws.Cells(dHdr + nD, 8)).NumberFormat = "@"
+        ws.Range(ws.Cells(dHdr + 1, 2), ws.Cells(dHdr + nD, 2)).NumberFormat = "0"
+        Set rng = ws.Range(ws.Cells(dHdr + 1, 1), ws.Cells(dHdr + nD, DET_COLS))
+        rng.Value = arr
+        StyleBodyRows rng
+        AlignColumns rng
+        ws.Range(ws.Cells(dHdr + 1, 6), ws.Cells(dHdr + nD, 6)).WrapText = True
+        For i = 1 To nD
+            If arr(i, 5) <> "OK" Then ws.Cells(dHdr + i, 5).Interior.Color = StatusColor(CStr(arr(i, 5)))
+        Next i
+    End If
+    ws.Range(ws.Cells(dHdr, 1), ws.Cells(dHdr + MaxL(nD, 1), DET_COLS)).AutoFilter
+
+    '--- Spaltenbreiten und Zeilenhöhen
+    ws.Range(ws.Cells(h, 1), ws.Cells(dHdr + MaxL(nD, 1), nC)).Columns.AutoFit
+    For c = 1 To nC
+        If c = 1 Then
+            If ws.Columns(c).ColumnWidth > 45 Then ws.Columns(c).ColumnWidth = 45
+        ElseIf ws.Columns(c).ColumnWidth > 28 Then
+            ws.Columns(c).ColumnWidth = 28
+        End If
+        If ws.Columns(c).ColumnWidth < 10 Then ws.Columns(c).ColumnWidth = 10
+    Next c
+    If nM > 0 Then AutoFitRowsMin ws, h + 1, h + nM
+    If nD > 0 Then AutoFitRowsMin ws, dHdr + 1, dHdr + nD
+    FreezeBelow ws, 0, 1            'Spalte "Datei" bleibt beim Blättern nach rechts stehen
+End Sub
+
+Private Sub AutoFitRowsMin(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As Long)
+    Dim r As Long
+    ws.Range(ws.Rows(r1), ws.Rows(r2)).AutoFit
+    For r = r1 To r2
+        If ws.Rows(r).RowHeight < 21.75 Then ws.Rows(r).RowHeight = 21.75
+    Next r
 End Sub
 
 '==============================================================================
@@ -1329,7 +1499,7 @@ Private Sub StyleSection(ByVal rng As Range)
     rng.EntireRow.RowHeight = 25.5
 End Sub
 
-Private Sub FreezeBelow(ByVal ws As Worksheet, ByVal h As Long)
+Private Sub FreezeBelow(ByVal ws As Worksheet, ByVal h As Long, Optional ByVal nCol As Long = 0)
     On Error Resume Next
     ws.Parent.Activate
     ws.Activate
@@ -1337,7 +1507,7 @@ Private Sub FreezeBelow(ByVal ws As Worksheet, ByVal h As Long)
         .FreezePanes = False
         .ScrollRow = 1
         .ScrollColumn = 1
-        .SplitColumn = 0
+        .SplitColumn = nCol
         .SplitRow = h
         .FreezePanes = True
     End With
