@@ -1,4 +1,3 @@
-Attribute VB_Name = "modKonsolidierung"
 Option Explicit
 
 '==============================================================================
