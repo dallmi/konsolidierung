@@ -21,7 +21,7 @@ Eine `.xlsx` kann keine Makros enthalten. Die Makros stecken deshalb im separate
 ## Einrichtung (ca. 5 Minuten, einmalig)
 
 1. Neue, leere Excel-Mappe öffnen.
-2. `Alt + F11` öffnet den VBA-Editor. Dort **Datei → Datei importieren…** wählen und `modKonsolidierung.bas` auswählen.
+2. `Alt + F11` öffnet den VBA-Editor. Dort **Datei → Datei importieren…** wählen und `modKonsolidierung.bas` auswählen. Die Datei enthält nur ASCII-Zeichen (Umlaute stehen im Code als `ChrW(…)`). Deshalb funktioniert der Import auch, wenn du sie direkt von GitHub herunterlädst.
 3. Im Editor in den Text `Public Sub Tool_Einrichten()` klicken und **F5** drücken.
 4. Die Mappe speichern als **Excel-Arbeitsmappe mit Makros (\*.xlsm)**, z. B. `Konsolidierungs-Tool.xlsm`.
 

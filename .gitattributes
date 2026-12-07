@@ -1,5 +1,6 @@
-# VBA-Module: im Repo als UTF-8 (lesbar auf GitHub), beim Auschecken cp1252 + CRLF,
-# damit der VBA-Editor sie korrekt importiert.
-*.bas working-tree-encoding=cp1252 eol=crlf
+# VBA-Modul: reines ASCII (Umlaute im Code als ChrW(...)) mit CRLF, unveraendert gespeichert.
+# So importiert der VBA-Editor die Datei korrekt - egal ob per git clone,
+# "Download ZIP" oder "Download raw file" von GitHub.
+*.bas -text
 *.xlsx binary
 *.xlsm binary
