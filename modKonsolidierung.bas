@@ -45,11 +45,12 @@ Public Sub Tool_Einrichten()
     If Application.WorksheetFunction.CountA(ws.Cells) > 0 Then
         If MsgBox("Das Blatt 'Steuerung' ist bereits eingerichtet." & vbLf & _
                   "Neu aufbauen? Die Einstellungen werden auf Standardwerte zur" & ChrW(252) & "ckgesetzt." & vbLf & _
-                  "(Schema, Inventar und Spaltenprofil bleiben erhalten.)", _
+                  "(Das Schema bleibt erhalten. Inventar und Spaltenprofil werden geleert - danach Schritt 1 erneut ausf" & ChrW(252) & "hren.)", _
                   vbYesNo + vbQuestion) = vbNo Then Exit Sub
     End If
 
-    '--- Hilfsblaetter (Inventar/Spaltenprofil nur formatieren, wenn dort noch keine Pruefung steht)
+    '--- Hilfsblaetter. Inventar/Spaltenprofil werden immer neu aufgebaut: der Pruefstatus auf
+    '    'Steuerung' wird ohnehin zurueckgesetzt, alte Ergebnisse waeren also nicht mehr gueltig.
     Set wsS = EnsureSheet(SH_SCHEMA)
     StyleEmptyInventory EnsureSheet(SH_INV)
     StyleEmptyProfile EnsureSheet(SH_PROF)
@@ -846,16 +847,8 @@ Private Sub BuildProfileSheet(ByVal ws As Worksheet, ByVal subtitle As String, s
     FreezeBelow ws, 0, 1            'Spalte "Datei" bleibt beim Blaettern nach rechts stehen
 End Sub
 
-Private Function NeedsPlaceholder(ByVal ws As Worksheet, ByVal title As String, ByVal keyCol As Long) As Boolean
-    'Platzhalter, solange keine Pruefergebnisse drinstehen (leer, alter Aufbau oder nur Platzhalter);
-    'echte Pruefergebnisse bleiben stehen
-    NeedsPlaceholder = (CStr(ws.Range("A1").Value) <> title) Or _
-                       (Len(CStr(ws.Cells(OUT_HDR_ROW + 1, keyCol).Value)) = 0)
-End Function
-
 Private Sub StyleEmptyInventory(ByVal ws As Worksheet)
     Dim w As Variant, c As Long
-    If Not NeedsPlaceholder(ws, "Inventar", 2) Then Exit Sub
     PrepareSheet ws, "Inventar", "Noch keine Pr" & ChrW(252) & "fung  " & ChrW(183) & "  'Schritt 1: Ordner pr" & ChrW(252) & "fen' auf dem Blatt 'Steuerung' starten", _
                  Array("Nr", "Datei", "Ge" & ChrW(228) & "ndert am", "Tabellenblatt", "Vertraulichkeit", "Spalten", "Datenzeilen", "Status", "Details"), _
                  Array("B", "D", "E", "H", "I")
@@ -869,7 +862,6 @@ End Sub
 
 Private Sub StyleEmptyProfile(ByVal ws As Worksheet)
     Dim c As Long
-    If Not NeedsPlaceholder(ws, "Spaltenprofil", 1) Then Exit Sub
     PrepareSheet ws, "Spaltenprofil", "Noch keine Pr" & ChrW(252) & "fung  " & ChrW(183) & "  'Schritt 1: Ordner pr" & ChrW(252) & "fen' auf dem Blatt 'Steuerung' starten", _
                  Array("Datei", "Status", "Spalten der Vorlage", "Weitere Befunde"), Array("A", "B", "C", "D")
     With ws.Range("A4")
