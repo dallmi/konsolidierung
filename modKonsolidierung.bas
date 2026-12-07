@@ -50,10 +50,10 @@ Public Sub Tool_Einrichten()
                   vbYesNo + vbQuestion) = vbNo Then Exit Sub
     End If
 
-    '--- Hilfsblätter
+    '--- Hilfsblätter (Inventar/Spaltenprofil nur formatieren, wenn dort noch keine Prüfung steht)
     Set wsS = EnsureSheet(SH_SCHEMA)
-    EnsureSheet SH_INV
-    EnsureSheet SH_PROF
+    StyleEmptyInventory EnsureSheet(SH_INV)
+    StyleEmptyProfile EnsureSheet(SH_PROF)
 
     '--- Schema-Blatt
     StyleBase wsS
@@ -845,6 +845,44 @@ Private Sub BuildProfileSheet(ByVal ws As Worksheet, ByVal subtitle As String, s
     If nM > 0 Then AutoFitRowsMin ws, h + 1, h + nM
     If nD > 0 Then AutoFitRowsMin ws, dHdr + 1, dHdr + nD
     FreezeBelow ws, 0, 1            'Spalte "Datei" bleibt beim Blättern nach rechts stehen
+End Sub
+
+Private Function NeedsPlaceholder(ByVal ws As Worksheet, ByVal title As String) As Boolean
+    'leer oder noch im alten, unformatierten Aufbau -> Platzhalter; echte Prüfergebnisse bleiben stehen
+    NeedsPlaceholder = (Application.WorksheetFunction.CountA(ws.Cells) = 0) Or _
+                       (CStr(ws.Range("A1").Value) <> title)
+End Function
+
+Private Sub StyleEmptyInventory(ByVal ws As Worksheet)
+    Dim w As Variant, c As Long
+    If Not NeedsPlaceholder(ws, "Inventar") Then Exit Sub
+    PrepareSheet ws, "Inventar", "Noch keine Prüfung  ·  'Schritt 1: Ordner prüfen' auf dem Blatt 'Steuerung' starten", _
+                 Array("Nr", "Datei", "Geändert am", "Tabellenblatt", "Vertraulichkeit", "Spalten", "Datenzeilen", "Status", "Details"), _
+                 Array("B", "D", "E", "H", "I")
+    StyleHeaderRow ws.Range(ws.Cells(OUT_HDR_ROW, 1), ws.Cells(OUT_HDR_ROW, 9))
+    w = Array(6, 34, 18, 18, 22, 9, 11, 12, 100)
+    For c = 1 To 9
+        ws.Columns(c).ColumnWidth = w(c - 1)
+    Next c
+    FreezeBelow ws, OUT_HDR_ROW
+End Sub
+
+Private Sub StyleEmptyProfile(ByVal ws As Worksheet)
+    Dim c As Long
+    If Not NeedsPlaceholder(ws, "Spaltenprofil") Then Exit Sub
+    PrepareSheet ws, "Spaltenprofil", "Noch keine Prüfung  ·  'Schritt 1: Ordner prüfen' auf dem Blatt 'Steuerung' starten", _
+                 Array("Datei", "Status", "Spalten der Vorlage", "Weitere Befunde"), Array("A", "B", "C", "D")
+    With ws.Range("A4")
+        .Value = "Übersicht: eine Zeile pro Datei, eine Spalte pro Spalte der Vorlage. Leere Zelle = in Ordnung. Details pro Spalte weiter unten."
+        .Font.Size = 8.5
+        .Font.Color = RGB(102, 102, 102)
+        .WrapText = False
+    End With
+    StyleHeaderRow ws.Range(ws.Cells(OUT_HDR_ROW, 1), ws.Cells(OUT_HDR_ROW, 4))
+    For c = 1 To 4
+        ws.Columns(c).ColumnWidth = 28
+    Next c
+    FreezeBelow ws, 0, 1
 End Sub
 
 Private Sub AutoFitRowsMin(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As Long)

@@ -84,7 +84,7 @@ Alle Blätter des Tools und alle erzeugten Dateien haben ein einheitliches, schl
 - Eingabefelder beige: die Einstellungen im Tool und die Zuteilungsspalte in der konsolidierten Datei.
 - Status OK / WARNUNG / FEHLER im Inventar als dezente Farbmarkierung.
 
-`Tool_Einrichten` formatiert die Blätter *Steuerung* und *Schema* samt Buttons direkt in diesem Stil. *Inventar* und *Spaltenprofil* werden bei jeder Prüfung neu in diesem Stil aufgebaut.
+`Tool_Einrichten` formatiert die Blätter *Steuerung* und *Schema* samt Buttons direkt in diesem Stil. *Inventar* und *Spaltenprofil* bekommen dabei schon Titel, Spaltenköpfe und den Hinweis „Noch keine Prüfung“. Vorhandene Prüfergebnisse bleiben beim erneuten Einrichten stehen. Bei jeder Prüfung werden beide Blätter neu in diesem Stil aufgebaut.
 
 In den erzeugten Dateien steht die Kopfzeile in **Zeile 5**, weil oben der Titelblock sitzt. Schritt 3 findet die Kopfzeile automatisch.
 
